@@ -15,7 +15,8 @@ function sample(at=START,days=30,scope='all',count=1) {
   const managed=scope!=='magpie'
   if(managed)rows.push([at,0,count*1_000_000,100_000,500_000,300_000,11,44,1,MISSING])
   if(scope!=='orca')rows.push([at,1,220,10,100,0,25,60,2,1234567])
-  if(days===30)rows.push([d-1,managed?0:1,1111,2222,0,0,45,100,managed?1:2,0])
+  if(days>=30)rows.push([d-1,managed?0:1,1111,2222,0,0,45,100,managed?1:2,0])
+  if(days===365)rows.push([d-364*DAY,managed?0:1,7100,200,300,0,10,50,managed?1:2,500000])
   const header={schema:2,at,begin:d-(days-1)*DAY,n:rows.length,orca:1,
     sources:['Orca · abc','Codex'],agents:['Devin','Codex'],warnings:[],
     sessionKeys:['','1'.repeat(24),'2'.repeat(24)],
@@ -286,4 +287,86 @@ test('Worker results contain only JSON values, including when the collector is i
   pending.resolve(sample(START,mode?30:1));await h.settle()
  }
  assertJSON(await h.state());assertJSON(await h.summary())
+})
+test('Year is opt-in, cached, and survives today, full refresh, restart, and rollover',async t=>{
+  const h=harness(t)
+  await h.launch();await h.settle()
+  const pending=await h.summary('365d')
+  assert(!pending.historyReady && pending.uncovered)
+  assert.equal(pending.total.n,0)
+  await h.api('history');await h.settle()
+  const year=await h.summary('365d')
+  assert(year.historyReady && !year.historyPending)
+  assert.equal(year.days.length,365)
+  assert.equal(year.days[0],7600)
+  assert.equal(year.earliest,BJ-364*DAY)
+  assert.equal(year.total.tokens,year.days.reduce((a,b)=>a+b))
+  assert.equal(year.total.n,4)
+  assert.equal((await h.summary('30d')).total.n,3)
+  assert.equal((await h.summary('today')).total.n,2)
+  await h.api('history');await h.settle()
+  await h.tick(START+300)
+  assert.deepEqual(h.history().map(x=>x[1]),[30,365,1])
+  assert.equal((await h.summary('365d')).total.tokens,year.total.tokens)
+  const restored=harness(t,{interval:0})
+  restored.saved.set('all',await download(h))
+  await restored.launch();await restored.api('history');await restored.settle()
+  assert.equal(restored.scans.length,0)
+  assert((await restored.state()).historyReady)
+  await h.api('refresh',{full:true});await h.settle()
+  await h.tick(BJ+DAY+1)
+  assert.deepEqual(h.history().slice(-2),[['all',365],['all',365]])
+  assert.equal((await h.summary('365d')).begin,BJ-363*DAY)
+})
+test('History waits for normal refresh, coalesces callers, and cancels on source change',async t=>{
+  const h=harness(t),first=defer(),year=defer()
+  h.collect=(_,days)=>days===365?year.promise:first.promise
+  await h.launch()
+  await h.api('history');await h.api('history')
+  assert((await h.state()).historyPending)
+  assert.equal(h.scans.length,1)
+  first.resolve(sample())
+  while(h.scans.length<2)await turn()
+  await h.api('history')
+  assert.equal((await h.state()).scanDays,365)
+  assert.equal((await h.summary('today')).total.n,2)
+  h.collect=null
+  await h.configure({source:'magpie'});year.resolve(sample(START,365));await h.settle()
+  assert(h.scans[1].signal.aborted)
+  assert.deepEqual(h.history(),[['all',30],['all',365],['magpie',30]])
+  assert(!(await h.state()).historyReady)
+  assert.equal(unpack(h.saved.get('all')).header.begin,BJ-29*DAY)
+})
+test('A failed year or a short export cannot replace a good month or label it as a year',async t=>{
+  const h=harness(t)
+  await h.launch();await h.settle()
+  const initial=await h.state()
+  for(const failure of [()=>{throw new Error('secret')},()=>sample()]){
+    h.collect=failure
+    await h.api('history');await h.settle()
+    const s=await h.state()
+    assert.equal(s.version,initial.version)
+    assert(!s.historyReady&&!s.historyPending&&s.error&&!s.error.includes('secret'))
+  }
+  h.collect=null
+  await h.api('history');await h.settle()
+  assert((await h.state()).historyReady)
+})
+test('Annual data round trips through the editor and its daily patch without losing old rows',async t=>{
+  const {decodeBase64,restoreHistory}=await import('../editor/bridge.js')
+  const h=harness(t,{interval:0}),year=sample(START,365)
+  year.header.n=5000
+  year.columns=year.columns.map((col,k)=>Uint32Array.from({length:year.header.n},(_,i)=>i<3?col[i]:
+    k===0?BJ-364*DAY:k===1||k===8?col[3]:i*k))
+  h.collect=()=>year
+  await h.launch();await h.api('history');await h.settle()
+  const base=await decodeBase64((await download(h)).toString('base64'))
+  h.collect=null
+  await h.api('refresh');await h.settle()
+  const s=await h.state()
+  const delta=await decodeBase64(await h.api('part',{base:s.patch.base,version:s.version,index:0}))
+  assert.deepEqual(restoreHistory(base,delta),unpack(await download(h)))
+  const tooLong=pack({...year,header:{...year.header,begin:BJ-365*DAY}})
+  assert.throws(()=>unpack(tooLong))
+  await assert.rejects(decodeBase64(tooLong.toString('base64')))
 })

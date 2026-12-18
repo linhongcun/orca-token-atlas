@@ -9,13 +9,13 @@ export const clock=t=>new Date((t+28800)*1000).toISOString().slice(5,16).replace
 const limit=96*1024*1024;
 export function unpack(binary){
   const bytes=gunzipSync(binary,{maxOutputLength:limit}), end=bytes.indexOf(10);
-  if(end<1||end>4*1024*1024)throw Error('header');
+  if(end<1||end>32*1024*1024)throw Error('header');
   const header=JSON.parse(bytes.subarray(0,end).toString());
   const {schema,n,begin,at,dims,sources,agents}=header;
   const offset=(end+4)&~3;
   if(schema!==2||!Number.isInteger(n)||n<0||offset+40*n!==bytes.length||
      !Number.isInteger(at)||!Number.isInteger(begin)||midnight(begin)!==begin||
-     begin<0||at<begin||at>0xffffffff||at-begin>=30*DAY||
+     begin<0||at<begin||at>0xffffffff||at-begin>=365*DAY||
      !Array.isArray(dims)||dims.length>50000||!Array.isArray(sources)||sources.length>2048||
      !Array.isArray(agents)||agents.length!==sources.length||
      ![...agents,...sources].every(x=>typeof x==='string'&&x.length<=512)||
@@ -31,7 +31,10 @@ export function unpack(binary){
 function encode({header,columns}){
   const {sessionKeys,sourceKey,...safe}=header;
   const meta=Buffer.from(JSON.stringify(safe)+'\n');
-  const buffer=Buffer.alloc(((meta.length+3)&~3)+header.n*40);
+  const size=((meta.length+3)&~3)+header.n*40;
+  if(size>limit||meta.length-1>32*1024*1024)throw Object.assign(new Error('size'),
+    {publicMessage:'用量记录超出快照容量，请切换为单一数据来源。'});
+  const buffer=Buffer.alloc(size);
   meta.copy(buffer);
   let offset=(meta.length+3)&~3;
   for(const a of columns){
@@ -65,7 +68,7 @@ function named(groups,key){
   return groups.get(key);
 }
 export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quotes){
-  const len=range==='30d'?30:range==='7d'?7:1;
+  const len=range==='365d'?365:range==='30d'?30:range==='7d'?7:1;
   const start=midnight(ts)-(range==='yesterday'?1:len-1)*DAY,stop=start+len*DAY;
   const total=group('全部'),byModel=new Map(),bySource=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
   if(data){

@@ -26,9 +26,9 @@ export function restoreHistory(previous,prefix) {
   const {header:a,columns:old}=previous;
   const {header:{remap,...header},columns:fresh}=prefix;
   const {skip,dims,sessions}=remap;
-  const start=header.begin+29*86400;
+  const start=Math.floor((header.at+28800)/86400)*86400-28800;
   const rows=header.n+ a.n-skip;
-  if(a.begin!==header.begin||a.at<start||header.at<a.at||
+  if(![29,364].includes((start-header.begin)/86400)||a.begin!==header.begin||a.at<start||header.at<a.at||
     !Number.isSafeInteger(skip)||skip<0||skip>a.n||rows*40>96*1024*1024||
     !Array.isArray(dims)||dims.length!==a.dims.length||!Array.isArray(sessions)||sessions[0]!==0||
     fresh[0][header.n-1]<start||(skip&&old[0][skip-1]<start)||(skip<a.n&&old[0][skip]>=start))
@@ -67,7 +67,7 @@ export async function decodeBase64(value) {
   }
   const buffer = await new Blob(chunks).arrayBuffer();
   const bin = new Uint8Array(buffer), nl = bin.indexOf(10);
-  if (nl < 1 || nl > 4 * 1024 * 1024) throw Error('header');
+  if (nl < 1 || nl > 32 * 1024 * 1024) throw Error('header');
   const header = JSON.parse(new TextDecoder().decode(bin.subarray(0,nl)));
   const {schema,n,begin,at,sources,agents,dims,orca:count,warnings} = header;
   const start = (nl+4)&~3, width = schema === 2 ? 10 : 9;
@@ -75,7 +75,7 @@ export async function decodeBase64(value) {
   const labels = arr => Array.isArray(arr) && arr.every(label);
   if (![1,2].includes(schema) || !Number.isSafeInteger(n) || n<1 ||
       buffer.byteLength !== start+n*width*4 || !Number.isInteger(at) || !Number.isInteger(begin) ||
-      begin<0 || at>0xffffffff || at<begin || at-begin>=30*86400 || (begin+28800)%86400 ||
+      begin<0 || at>0xffffffff || at<begin || at-begin>=365*86400 || (begin+28800)%86400 ||
       !labels(sources) || !sources.length || sources.length > 2048 ||
       (agents!==undefined && (!labels(agents) || agents.length!==sources.length)) ||
       (count!==undefined && (!Number.isInteger(count) || count<0 || count>sources.length)) ||

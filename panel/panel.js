@@ -46,18 +46,20 @@ const clock = ts => new Date((ts+28800)*1000).toISOString();
 const dayStart = ts => Math.floor((ts+28800)/86400)*86400-28800;
 const date = ts => clock(ts).slice(5,10).replace('-','/');
 const hm = ts => clock(ts).slice(11,16);
-const periods = {today:1,yesterday:1,'7d':7,'30d':30};
+const periods = {today:1,yesterday:1,'7d':7,'30d':30,'365d':365};
 const palette = ['#806cf1','#28bca6','#5c9bf0','#eea24f','#df719b','#8b98bc','#5bbbd6','#b0ba61'];
 
 let range='today', kind='models', by='tokens', snapshot, snapshotDay, signature, generation=0;
-let working=false, fetching=false, opening=false, offline=false;
+let working=false, fetching=false, opening=false, offline=false, requestingHistory=false;
 let chart = null;
 function boundaries(now) {
   const end=dayStart(now)+(range==='yesterday'?0:86400);
   return [end-periods[range]*86400,end];
 }
+const needsHistory = s => range==='365d' && !s?.historyReady;
+const historyPending = s => range==='365d' && (requestingHistory || (!offline && s?.historyPending));
 function refreshControls() {
-  const busy=working || (!offline && snapshot?.busy);
+  const busy=working || historyPending(snapshot) || (!offline && snapshot?.busy);
   $('refresh').disabled=Boolean(busy);
   $('refresh').setAttribute('aria-busy', String(Boolean(busy)));
   $('open').disabled=opening;
@@ -67,18 +69,21 @@ function status(s,now) {
   const stale=s.at && (s.interval ? now-s.at > Math.max(120,s.interval*60+100) : now-s.at>3600);
   const notices = [];
   const failed=offline || Boolean(s.error);
-  const busy=!offline && (s.busy || working);
+  const missing=needsHistory(s);
+  const busy=historyPending(s) || (!offline && (s.busy || working));
   if(offline) notices.push('暂时无法连接采集程序。请重试刷新，或检查插件是否已启用。');
   else if(s.error) notices.push(s.error);
-  if(s.at && !s.uncovered && start<s.begin) notices.push('当前快照从 '+date(s.begin)+' 开始，仅显示已采集的部分。');
-  if(s.at && !s.uncovered && dayStart(s.at)+86400<end) notices.push('所选日期尚未全部采集。');
+  if(!missing && s.at && !s.uncovered && start<s.begin) notices.push('当前快照从 '+date(s.begin)+' 开始，仅显示已采集的部分。');
+  if(!missing && s.at && !s.uncovered && dayStart(s.at)+86400<end) notices.push('所选日期尚未全部采集。');
   for(const warning of s.warnings||[]) if(warning) notices.push(warning);
-  const time = s.at && (dayStart(now)===dayStart(s.at)?'':date(s.at)+' ')+hm(s.at);
-  const label = busy?(s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'刷新中'):failed?'更新异常':stale?'旧快照':s.at?'已更新':'等待采集';
-  $('refresh').title=range==='yesterday'?'刷新近 30 天':'刷新今天 · 按住 Shift 点击可重读近 30 天';
+  const time = !missing && s.at && (dayStart(now)===dayStart(s.at)?'':date(s.at)+' ')+hm(s.at);
+  const progress = s.scanDays===365?'核对近一年':s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'刷新中';
+  const label = busy?progress:failed?'更新异常':missing?'等待采集':stale?'旧快照':s.at?'已更新':'等待采集';
+  const span=s.historyDays===365?'近一年':'近 30 天';
+  $('refresh').title=missing?'读取近一年':range==='yesterday'?'刷新'+span:'刷新今天 · 按住 Shift 点击可重读'+span;
   text('update',label + (time?' '+time:''));
-  $('update').title=s.at?'快照截至北京时间 '+date(s.at)+' '+hm(s.at):'还没有快照';
-  $('update').dataset.tone=failed?'warn':busy?'wait':stale?'warn':s.at?'ok':'';
+  $('update').title=time?'快照截至北京时间 '+date(s.at)+' '+hm(s.at):'还没有快照';
+  $('update').dataset.tone=failed?'warn':busy?'wait':missing?'':stale?'warn':s.at?'ok':'';
   text('interval',s.interval>0?'每 '+s.interval+' 分钟':s.interval===0?'手动刷新':'');
   $('notices').replaceChildren(...notices.map(n=>el('p','',n)));
   $('notices').hidden=!notices.length;
@@ -115,7 +120,22 @@ function totals(g) {
     text('sweNote',sweNote(g));
   }
 }
+// Keep the actual first and last dates: a rolling year can cover 13 calendar months.
+function monthBuckets(start,days) {
+  const months=[];
+  for (const [i,value] of days.entries()) {
+    const ts=start+i*86400;
+    const key=clock(ts).slice(0,7);
+    if(months.at(-1)?.key!==key)months.push({key,start:ts,total:0});
+    const month=months.at(-1);
+    month.end=ts+86400;
+    month.total+=value;
+  }
+  return months;
+}
+const fullDate = ts => clock(ts).slice(0,10).replaceAll('-','/');
 function intervalLabel(i) {
+  if (chart.months) return chart.months[i].key.replace('-','/');
   if (chart.hourly) return String(i).padStart(2,'0')+':00';
   return date(chart.start+i*86400);
 }
@@ -128,23 +148,33 @@ function point(i,defaultPoint=false) {
   const v=chart.values[i];
   const prefix=defaultPoint && v?'峰值 ':'';
   const time=intervalLabel(i);
-  const label=chart.unknown[i]?'未采集':short(v);
-  text('point',prefix+time+' · '+label);
+  const missing=chart.unknown[i]?(chart.months?'无记录':'未采集'):'';
+  text('point',prefix+time+' · '+(missing||short(v)));
   plot.setAttribute('aria-valuenow',i);
-  const full=time+' · '+(chart.unknown[i]?'未采集':format.format(v)+' Token');
+  const month=chart.months?.[i];
+  const period=month?fullDate(month.start)+' – '+fullDate(month.end-86400):time;
+  const full=period+' · '+(missing||format.format(v)+' Token');
   plot.setAttribute('aria-valuetext',full);
   $('point').title=full;
 }
 function trend(s,now) {
   const hourly=periods[range]===1;
-  const values=hourly?s.hours:s.days;
-  const [start]=boundaries(now);
+  const [start,end]=boundaries(now);
+  const months=range==='365d'?monthBuckets(start,s.days):null;
+  const values=months?months.map(m=>m.total):hourly?s.hours:s.days;
   const step=hourly?3600:86400;
   const max=Math.max(0,...values);
-  const unknown=values.map((v,i)=>start+i*step>s.at || start+(i+1)*step<=s.begin);
+  const unknown=months?months.map(m=>m.end<=(s.earliest||s.begin)):
+    values.map((v,i)=>start+i*step>s.at || start+(i+1)*step<=s.begin);
   const peak=Math.max(0,max?values.indexOf(max):unknown.indexOf(false));
-  chart={hourly,values,start,unknown,peak,index:peak};
+  chart={hourly,values,start,unknown,peak,index:peak,months};
   const plot=$('plot');
+  $('trendPeriod').hidden=!months;
+  if(months)text('trendPeriod',fullDate(start)+' – '+fullDate(end-86400)+' · 按月汇总');
+  $('earliest').hidden=!months || !s.earliest || dayStart(s.earliest)<=start;
+  if(!$('earliest').hidden)text('earliest','本次最早记录 '+fullDate(s.earliest)+'，此前无记录。');
+  plot.classList.toggle('months',!!months);
+  $('axis').classList.toggle('months',!!months);
   plot.dataset.count=values.length;
   plot.setAttribute('aria-valuemax',values.length-1);
   plot.replaceChildren(...values.map((v,i)=>{
@@ -153,7 +183,8 @@ function trend(s,now) {
     return bar;
   }));
   const ticks=hourly?[0,6,12,18,23]:values.length===7?[0,2,4,6]:[0,10,20,values.length-1];
-  $('axis').replaceChildren(...ticks.map(i=>el('span','',hourly?intervalLabel(i).slice(0,2):intervalLabel(i))));
+  $('axis').replaceChildren(...(months?months.map(m=>el('span','',m.key.slice(5))):
+    ticks.map(i=>el('span','',hourly?intervalLabel(i).slice(0,2):intervalLabel(i)))));
   point(peak,true);
 }
 const plot=$('plot');
@@ -225,18 +256,32 @@ function show(s) {
   snapshotDay=dayStart(now);
   snapshot=s;
   status(s,now);
-  const empty=!s.at || s.uncovered;
+  // A 30-day snapshot can still be used in other tabs while history is loading.
+  const empty=needsHistory(s) || !s.at || s.uncovered;
   $('waiting').hidden=!empty;
   $('content').hidden=empty;
   if(empty) {
     signature=null;
     chart=null;
+    if(needsHistory(s)){
+      const pending=historyPending(s);
+      const failed=s.error || offline || !$('actionError').hidden;
+      const label=pending?'正在读取近一年用量':failed?'近一年用量读取失败':'近一年用量尚未载入';
+      const hint=pending?'首次读取可能需要一些时间，可以先查看其他时段。':'按北京时间读取含今天的近 365 天记录。';
+      $('waiting').replaceChildren(el('b','',label),el('span','',hint));
+      if(!pending){
+        const retry=el('button','',failed?'重试':'读取近一年');
+        retry.addEventListener('click',()=>act('history'));
+        $('waiting').append(retry);
+      }
+      return;
+    }
     const label=s.at?'此时段尚未采集':s.busy?'正在汇总本地记录':'没有可用快照';
     const hint=s.busy?'完成后会自动显示用量。':'请点击右上角的刷新按钮。';
     $('waiting').replaceChildren(el('b','',label),el('span','',hint));
     return;
   }
-  const key=JSON.stringify([range,dayStart(now),s.at,s.sweMode,s.total,s.models,s.sources,s.hours,s.days]);
+  const key=JSON.stringify([range,dayStart(now),s.at,s.earliest,s.sweMode,s.total,s.models,s.sources,s.hours,s.days]);
   if(key===signature)return;
   totals(s.total);
   trend(s,now);
@@ -269,14 +314,19 @@ function choose(key,apply) {
   });
 }
 choose('range',next=>{
+  generation++;
+  fetching=false;
   range=next;
   snapshot=null;
   signature=null;
   chart=null;
   $('content').hidden=true;
   $('waiting').hidden=false;
+  $('notices').hidden=true;
+  $('actionError').hidden=true;
   $('waiting').replaceChildren(el('b','','正在读取用量…'));
-  load();
+  if(range==='365d')act('history');
+  else load();
 });
 choose('kind',next=>{kind=next;ranking()});
 choose('by',next=>{by=next;ranking(true)});
@@ -287,27 +337,40 @@ $('help').addEventListener('click',()=>{
   if(!info.hidden)document.querySelector('main').scrollTop=0;
 });
 async function act(action,force=false) {
+  const history=action==='history';
+  if(history && requestingHistory)return;
   const error=$('actionError');
   error.hidden=true;
   if(action==='open')opening=true;
+  else if(history){
+    requestingHistory=true;
+    show(snapshot??{at:0});
+  }
   else working=true;
   refreshControls();
   try{
     const options=action==='refresh'?{full:force||range==='yesterday'}:{};
+    if(force && range==='365d')options.days=365;
     const result=await orca.plugin.request(action,options,{timeoutMs:30000});
+    if(history && range!=='365d')return;
     if(!result.ok)text('actionError',result.error || '操作未完成，请稍后重试。');
     error.hidden=result.ok;
   }catch{
+    if(history && range!=='365d')return;
     text('actionError',action==='open'?'无法打开完整看板，请稍后重试。':'刷新未完成，请稍后重试。');
     error.hidden=false;
   }finally{
     if(action==='open')opening=false;
+    else if(history){
+      requestingHistory=false;
+      if(range==='365d')load();
+    }
     else {working=false;load()}
     refreshControls();
   }
 }
 $('open').addEventListener('click',()=>act('open'));
-$('refresh').addEventListener('click',ev=>act('refresh',ev.shiftKey));
+$('refresh').addEventListener('click',ev=>needsHistory(snapshot)?act('history'):act('refresh',ev.shiftKey));
 orca.plugin.on('changed',()=>load());
 load();
 setInterval(()=>{if(!fetching)load()},20000);

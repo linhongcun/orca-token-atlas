@@ -26,7 +26,8 @@
   <main>
     <aside id="settings" hidden>
       <h2>刷新与计价</h2>
-      <p>在 Orca「设置 → 插件 → Token Atlas」选择采集来源和刷新间隔。右上角默认刷新今天。选中「昨天」或按住 Shift 点击可重新核对近 30 天。</p>
+      <p>在 Orca「设置 → 插件 → Token Atlas」选择采集来源和刷新间隔。右上角默认刷新今天。选择「昨天」后刷新或按住 Shift 点击刷新可重新核对历史记录。</p>
+      <p>「近一年」包含今天及之前 364 天。首次选择时读取本机保留的记录，按自然月汇总，首尾两个月仅统计所选日期。</p>
       <p>在完整看板中点击「预估费用」，可切换本地 SWE-2.1 的计价方式，或为缺价模型填写单价。实际扣费以服务商账单为准。</p>
       <p>日期和时间以北京时间为准。</p>
     </aside>
@@ -35,13 +36,14 @@
       <button data-range="yesterday" aria-pressed="false">昨天</button>
       <button data-range="7d" aria-pressed="false">近 7 天</button>
       <button data-range="30d" aria-pressed="false">近 30 天</button>
+      <button data-range="365d" aria-pressed="false" title="含今天的近 365 天">近一年</button>
     </div>
     <div class="status" role="status">
       <span id="update">正在读取本地用量…</span>
       <span id="interval"></span>
     </div>
     <div id="notices" role="status" hidden></div>
-    <div id="waiting" class="placeholder">
+    <div id="waiting" class="placeholder" role="status">
       <b>正在读取快照</b>
       <span>正在连接 Token Atlas…</span>
     </div>
@@ -65,8 +67,10 @@
           <h2 id="trend-title">Token 趋势</h2>
           <span id="point"></span>
         </div>
+        <p id="trendPeriod" hidden></p>
         <div id="plot" tabindex="0" role="slider" aria-label="用左右方向键查看各时段 Token" aria-valuemin="0"></div>
         <div id="axis" aria-hidden="true"></div>
+        <p id="earliest" hidden></p>
       </section>
       <section class="ranking" aria-label="用量排行">
         <div class="heading">

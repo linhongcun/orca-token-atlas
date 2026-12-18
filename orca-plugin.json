@@ -3,8 +3,8 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "1.2.2",
-  "description": "在 Orca 查看各模型的 Token、请求、缓存命中率与预估费用。需要 macOS、Magpie 和系统 Python 3。可合并 Orca 托管的多个 Devin 账号。",
+  "version": "1.3.0",
+  "description": "在 Orca 查看近一年的 Token、请求、缓存命中率与预估费用。需要 macOS、Magpie 和系统 Python 3。可合并 Orca 托管的多个 Devin 账号。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
   "license": "MIT",
@@ -43,7 +43,7 @@
       {
         "key": "interval", "type": "integer", "title": "自动刷新", "default": 5,
         "enum": [0,5,10,15,30,60], "enumLabels": ["仅手动","每 5 分钟","每 10 分钟","每 15 分钟","每 30 分钟","每小时"],
-        "description": "启用时读取缓存，自动模式下刷新近 30 天，之后只更新当天。手动刷新可重读全部 30 天。"
+        "description": "默认读取近 30 天。点选近一年可扩展至 365 天。日常只更新今天，按住 Shift 点击刷新可重新核对历史。"
       },
       {
         "key": "source", "type": "string", "title": "数据来源", "default":"all",

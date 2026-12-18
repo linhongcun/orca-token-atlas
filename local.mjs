@@ -51,14 +51,14 @@ export function localFiles(root=dir){
       try{await rename(tmp,file)}catch(e){await unlink(tmp).catch(()=>{});throw e}
     },
     async scan(scope,days,signal){
-      if(!sources.has(scope)||![1,30].includes(days))throw Error('invalid');
+      if(!sources.has(scope)||![1,30,365].includes(days))throw Error('invalid');
       if(process.platform!=='darwin')throw Object.assign(new Error('platform'),{publicMessage:'此版本仅支持 macOS。'});
       if(!isAbsolute(profile))throw Object.assign(new Error('profile'),{publicMessage:'无法定位 Orca 数据目录。'});
       const args=['-I','-B',reader,'--days',String(days)];
       if(scope==='orca')args.push('--no-magpie');
       if(scope==='magpie')args.push('--no-orca');
       try{
-        const {stdout}=await run('/usr/bin/python3',args,{signal,timeout:240000,maxBuffer:88*1024*1024,
+        const {stdout}=await run('/usr/bin/python3',args,{signal,timeout:days===365?600000:240000,maxBuffer:88*1024*1024,
           encoding:'utf8',env:{...env,ATLAS_SESSION_SALT:salt,ORCA_USER_DATA_PATH:profile}});
         return unpack(Buffer.from(stdout,'base64'));
       }catch(e){

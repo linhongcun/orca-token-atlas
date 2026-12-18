@@ -8,6 +8,7 @@ from functools import lru_cache
 from operator import itemgetter
 import argparse, signal, time, hmac
 from pathlib import Path
+from struct import pack
 from threading import Event, Thread
 
 HOME = Path.home()
@@ -83,6 +84,13 @@ class ScanArguments(argparse.ArgumentParser):
 
 PARENT = os.getppid()
 TIMEOUT = 150
+# Only the fixed calendar presets are supported by the worker. Magpie --days
+# uses a rolling window, so the collector trims the extra partial day below.
+WINDOWS = {1: ('today',), 30: ('30d',), 365: ('--days', '365')}
+MAX_RAW = 96 * 1024 * 1024
+MAX_HEADER = 32 * 1024 * 1024
+MAX_COMPRESSED = 64 * 1024 * 1024
+TOO_LARGE = '用量记录超出单次快照容量，请切换为单一数据来源或缩短查询范围。'
 FIELDS = ('time', 'agent', 'served_model', 'model', 'requested_model', 'input_tokens',
           'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'ttft_ms',
           'duration_ms', 'source', 'status', 'error', 'rejected', 'session', 'effort')
@@ -112,12 +120,11 @@ def csv_rows(stream):
 def read_calls(env, days):
     if os.getppid() != PARENT:
         cancelled()
-    # "today" is the Magpie calendar-day selector. The child and the report both use UTC+8.
-    cmd = [str(APP), 'usage', '--csv', 'today' if days == 1 else '30d']
+    cmd = [str(APP), 'usage', '--csv', *WINDOWS[days]]
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, env=env) as proc:
         done = Event()
-        deadline = time.monotonic() + TIMEOUT
+        deadline = time.monotonic() + (2 * TIMEOUT if days == 365 else TIMEOUT)
 
         def monitor():
             # Orca can unload/kill the worker without letting it run any cleanup.
@@ -204,7 +211,35 @@ def stamp(text):
     return int(dt.timestamp())
 
 
+def encode(head, columns):
+    header = json.dumps(head, ensure_ascii=False, separators=(',', ':')).encode()
+    prefix = header + b'\n' + bytes(-(len(header) + 1) % 4)
+    if len(header) > MAX_HEADER or len(prefix) + head['n'] * 40 > MAX_RAW:
+        raise ScanError(TOO_LARGE)
+
+    # Sort once by timestamp, retaining arrival order for equal seconds.
+    # Gzip one column at a time to avoid another full copy of a year of rows.
+    times = columns[0]
+    order = None
+    if any(times[i] > times[i - 1] for i in range(1, len(times))):
+        order = array('I', sorted(range(len(times)), key=times.__getitem__, reverse=True))
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode='wb', compresslevel=5, mtime=0) as stream:
+        stream.write(prefix)
+        for values in columns:
+            if order is not None:
+                values = array('I', map(values.__getitem__, order))
+            if sys.byteorder != 'little':
+                values.byteswap()
+            stream.write(memoryview(values).cast('B'))
+    if buf.tell() > MAX_COMPRESSED:
+        raise ScanError(TOO_LARGE)
+    return base64.b64encode(buf.getbuffer())
+
+
 def scan(days=30, magpie=True, orca=True):
+    if days not in WINDOWS:
+        raise ScanError('不支持的采集参数。')
     if not orca and not magpie:
         raise ScanError('请至少开启一个用量来源。')
     if not APP.is_file() or not os.access(APP, os.X_OK):
@@ -217,7 +252,10 @@ def scan(days=30, magpie=True, orca=True):
                  - timedelta(days=days-1)).timestamp())
     at = int(now.timestamp())
     sources, agents, warnings, source_ids = [], [], [], {}
-    rows, spec, dims, ids, shadows = [], {}, [], {}, set()
+    # Fixed-width columns take 40 bytes per request instead of retaining a
+    # tuple and up to ten boxed Python integers for every request.
+    columns = [array('I') for _ in range(10)]
+    spec, dims, ids, shadows = {}, [], {}, set()
 
     def warn(message):
         if message not in warnings:
@@ -239,14 +277,18 @@ def scan(days=30, magpie=True, orca=True):
             name = readable_model(safe(served) or safe(model) or safe(req))
             tool = AGENTS.get(agent.lower()) or safe(agent) or '未知来源'
             local = agent == 'devin' and route == 'log'
-            if local and sid:
-                key = (ts, sid, name, *metrics[:4])
+            if local and sid and magpie and (managed or shadows):
+                # Use a compact exact key only when overlapping sources exist.
+                # Sanitized model names never contain a NUL separator.
+                key = pack('<5I', ts, *metrics[:4]) + sid.encode() + b'\0' + name.encode()
                 if managed:
                     shadows.add(key)
                 elif key in shadows:
                     continue
             src = managed or ('Devin Local' if local else tool)
             if src not in source_ids:
+                if len(sources) >= 2048:
+                    raise ScanError(TOO_LARGE)
                 source_ids[src] = len(sources)
                 sources.append(src)
                 agents.append(tool)
@@ -254,10 +296,17 @@ def scan(days=30, magpie=True, orca=True):
             path = '本地会话' if route == 'log' else 'Magpie 网关'
             slot = (source_ids[src], name, safe(effort), code, path)
             if slot not in spec:
+                if len(dims) >= 50000:
+                    raise ScanError(TOO_LARGE)
                 spec[slot] = len(dims)
                 dims.append(slot)
             sess = ids.setdefault((src, sid), len(ids)+1) if sid else 0
-            rows.append((ts, spec[slot], *metrics, sess, cost_micros(cost)))
+            # Each keyed session also needs 24 hex digits and JSON delimiters.
+            key_bytes = 27 * len(ids) if salt else 0
+            if key_bytes > MAX_HEADER or (len(columns[0]) + 1) * 40 + key_bytes > MAX_RAW:
+                raise ScanError(TOO_LARGE)
+            for column, value in zip(columns, (ts, spec[slot], *metrics, sess, cost_micros(cost))):
+                column.append(value)
 
     try:
         dbs = orca_databases(warn, magpie) if orca else []
@@ -278,13 +327,13 @@ def scan(days=30, magpie=True, orca=True):
     count = len(sources)
     if magpie:
         collect(dict(env, HOME=str(HOME), TMPDIR=tempfile.gettempdir()))
-    if not rows and days != 1:
-        raise ScanError(warnings[0] if warnings else '近 30 天暂无调用。请在 Magpie 检查用量记录和会话读取权限。')
+    shadows.clear()
+    if not columns[0] and days != 1:
+        raise ScanError(warnings[0] if warnings else f'近 {days} 天暂无调用。请在 Magpie 检查用量记录和会话读取权限。')
     if datetime.now(ZONE).date() != now.date():
         raise ScanError('读取过程中跨过午夜，请重新刷新。')
-    rows.sort(key=itemgetter(0), reverse=True)
     head = dict(schema=2, at=at, begin=begin, sources=sources, agents=agents, dims=dims,
-                n=len(rows), orca=count, warnings=warnings)
+                n=len(columns[0]), orca=count, warnings=warnings)
     if salt:
         # S remains a local dictionary index. A keyed digest lets the worker merge
         # sessions across midnight without persisting account names or raw IDs.
@@ -297,14 +346,8 @@ def scan(days=30, magpie=True, orca=True):
             hmac.digest(key, json.dumps(pair, ensure_ascii=False, separators=(',', ':')).encode(),
                         'sha256')[:12].hex() for pair in ids
         ]
-    buf = bytearray(json.dumps(head, ensure_ascii=False, separators=(',', ':')).encode()+b'\n')
-    buf.extend(bytes(-len(buf)%4))
-    for column in range(10):
-        values = array('I', map(itemgetter(column), rows))
-        if sys.byteorder != 'little':
-            values.byteswap()
-        buf.extend(values.tobytes())
-    return base64.b64encode(gzip.compress(buf, compresslevel=5, mtime=0))
+    ids.clear()
+    return encode(head, columns)
 
 
 def main():
@@ -314,7 +357,7 @@ def main():
     parser = ScanArguments(add_help=False, allow_abbrev=False)
     parser.add_argument('--no-orca', action='store_true')
     parser.add_argument('--no-magpie', action='store_true')
-    parser.add_argument('--days', choices=('1', '30'), default='30')
+    parser.add_argument('--days', choices=tuple(map(str, WINDOWS)), default='30')
     args = parser.parse_args()
     payload = scan(int(args.days), not args.no_magpie, not args.no_orca)
     sys.stdout.buffer.write(payload)

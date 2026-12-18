@@ -5,7 +5,7 @@ const day = 86400
 const uint = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff
 const strings = a => Array.isArray(a) && a.every(v => typeof v === 'string')
 function requireValid(ok) {
-  if (!ok) throw new Error('快照无法安全合并，需重新采集近 30 天的用量。')
+  if (!ok) throw new Error('快照无法安全合并，需重新采集历史用量。')
 }
 
 function indexSlice({header:h, columns:c}, start, sources, sessionOwners) {
@@ -57,7 +57,7 @@ function indexSlice({header:h, columns:c}, start, sources, sessionOwners) {
 // requests may share timestamps and existing prices or model labels may change.
 export function mergeToday(full, today, patch) {
   const a = full.header, b = today.header, start = b.begin
-  requireValid(start === a.begin + 29*day && (start+28800)%day === 0 &&
+  requireValid([29,364].includes((start-a.begin)/day) && (start+28800)%day === 0 &&
     a.at >= start && a.at <= b.at && b.at < start+day)
   const sources = new Map(), sessionOwners = new Map()
   const old = indexSlice(full,start,sources,sessionOwners)

@@ -1,5 +1,6 @@
 
 import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
+import {trendTimeline,daySpan} from './trend.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
  coin:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M15 8.5c-.55-.7-1.65-1-3-1-3.8 0-4.1 4-.1 4.5 4.1.5 3.7 4.5.1 4.5-1.5 0-2.65-.45-3.4-1.35M12 5.7v12.6',
@@ -256,21 +257,43 @@ const ask=(name,input={})=>orca.plugin.request(name,input);
 const sourceTitle=()=>({all:'全部来源',orca:'Orca 托管 Devin',magpie:'Magpie 默认来源'})[hostState.source]||'本机';
 const syncLabel=()=>hostState.interval?'每 '+hostState.interval+' 分钟更新':'仅手动更新';
 const historyOnly=()=>!!R&&Math.min(R.end,st.bucket?.[1]??Infinity)<=asTime(rangeAnchor());
+const needsYear=()=>live&&(st.preset===4?(!H||dayNum(H.at)<364||dayNum(H.at)!==rangeAnchor()):st.preset===null&&st.from<0);
+let requestingYear=false;
+async function requestYear(){
+ if(!live||requestingYear||hostState.historyPending)return;
+ requestingYear=true;presentState();
+ try{
+  const response=await ask('history');
+  if(!response.ok)toast(response.error||'请稍后重试');
+ }catch{problem()}
+ finally{requestingYear=false;syncLive()}
+}
+function yearPlaceholder(){
+ const loading=requestingYear||hostState.historyPending||hostState.busy;
+ const explanation=loading?'首次读取近 365 天可能需要一些时间。可以先查看其他日期。':'本地快照未覆盖所选日期。加载后可查询近 365 个自然日。';
+ return '<section class="panel pending" role="status"><div class="accIcon">'+icon('calendar')+'</div><h2>'+(loading?'正在读取近一年用量':'需要加载历史记录')+'</h2><p>'+explanation+'</p>'+(loading?'':'<button data-act="history" class="ctrl main">加载近一年</button>')+'</section>';
+}
 function presentState(){
  const el=$('#atlasState'),btn=$('#sync'),s=hostState;
  btn.hidden=!live;btn.disabled=s.busy;btn.classList.toggle('rotating',!!s.busy);
- const progress=s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'同步中';
- btn.title=s.busy?progress:historyOnly()?'刷新近 30 天':'刷新今天 · 按住 Shift 点击可重读近 30 天';
+ const progress=s.scanDays===365?'读取近一年':s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'同步中';
+ const period=s.historyDays===365?'近一年':'近 30 天';
+ btn.title=s.busy?progress:needsYear()?'加载近一年':historyOnly()?'刷新'+period:'刷新今天 · 按住 Shift 点击可重读'+period;
  btn.setAttribute('aria-label',btn.title);btn.setAttribute('aria-busy',String(!!s.busy));
  const when=H?stamp(H.at):'';
  $('#stamp').innerHTML='<i class="live"></i>'+(live?(s.busy?progress:s.interval?'自动更新':'手动更新'):'本地快照')+'<span class="time">'+(when?' '+when:'')+'</span>'+icon('info');
  $('#stamp').title=live?sourceTitle()+' · '+syncLabel()+(when?' · 快照 '+when:''):'查看文件快照信息';
  $('#stamp').disabled=!R;
  $('#stamp').classList.toggle('stale',!!s.error||!!(H&&rangeAnchor()>dayNum(H.at)));
- el.hidden=!s.error;el.className='notice warn';el.textContent=s.error+(s.error&&R?' 当前显示上次成功的快照。':'');
+ el.hidden=!s.error;el.className='notice warn';el.textContent=s.error+(s.error&&R&&!needsYear()?' 当前显示上次成功的快照。':'');
+ if(needsYear()){
+  $('header').inert=false;
+  $('#main').innerHTML=yearPlaceholder();
+  return;
+ }
  if(!R&&live){
   $('header').inert=false;
-  $('#main').innerHTML='<section class="panel pending"><div class="accIcon">'+icon('layers')+'</div><h2>'+(s.busy?'正在读取本机用量':'尚未载入用量')+'</h2><p>'+esc(sourceTitle())+' · '+syncLabel()+'</p>'+(s.busy?'<p>首次核对近 30 天的记录可能需要约一分钟。</p>':'<button data-act="sync" class="ctrl main">立即刷新</button>')+'</section>';
+  $('#main').innerHTML='<section class="panel pending"><div class="accIcon">'+icon('layers')+'</div><h2>'+(s.busy?'正在读取本机用量':'尚未载入用量')+'</h2><p>'+esc(sourceTitle())+' · '+syncLabel()+'</p>'+(s.busy?'<p>首次核对近 30 天的记录可能需要约一分钟。</p>':'<button data-act="sync" class="ctrl main">立即刷新</button><button class="textbtn" data-act="history">查询近一年</button>')+'</section>';
  }
 }
 function problem(){
@@ -283,8 +306,10 @@ function restoreSelection(before){
  const offsetDays=(before.begin-H.begin)/day;
  if(st.preset===null){
   st.from+=offsetDays;st.to+=offsetDays;
-  if(st.to<0||st.from>dayNum(H.at)){st.preset=0;st.bucket=null}
-  else{st.from=Math.max(0,st.from);st.to=Math.min(dayNum(H.at),st.to)}
+  // Negative indexes are valid while an older custom range awaits its scan.
+  const min=live?rangeAnchor()-364:0;
+  if(st.to<min||st.from>rangeAnchor()){st.preset=0;st.bucket=null}
+  else{st.from=Math.max(min,st.from);st.to=Math.min(rangeAnchor(),st.to)}
  }
  for(const k of ['source','model','route']){
   if(st[k]==='all')continue;
@@ -312,6 +337,7 @@ function installData({header,columns}){
 async function openSnapshot(text){
  const which=++generation;
  snapshotId='';
+ if(st.preset===4)st.preset=0;
  live=text.trim()==='Token Atlas · Live Dashboard v1';
  if(live){syncLive();return}
  try{
@@ -377,8 +403,9 @@ async function syncLive(){
 }
 async function refreshLive(force=false){
  if(!live||hostState.busy)return;
+ if(needsYear())return requestYear();
  const full=force||historyOnly();
- hostState={...hostState,busy:true,scanDays:full?30:1};presentState();
+ hostState={...hostState,busy:true,scanDays:full?hostState.historyDays||30:1};presentState();
  try{
   const response=await ask('refresh',{full});
   if(!response.ok)toast(response.error||'稍后重试');
@@ -401,13 +428,14 @@ function add(g,r,total){
 function sourceOK(s){return st.source==='all'||sourceSets.get(st.source)?.members.has(s)||st.source===String(s)}
 function routeOK(route){return st.route==='all'||routes[+st.route]===route}
 function scope(){
- const start=asTime(st.from),end=asTime(st.to+1),days=st.to-st.from+1,isToday=days===1&&st.to===dayNum(H.at),hours=(H.at-start)/hr,secs=isToday&&hours<16?(hours<4?hr/6:hours<8?hr/4:hr/2):days<=1?hr:days<=2?hr*2:days<=7?hr*6:days<=14?hr*12:day;
+ const start=asTime(st.from),end=asTime(st.to+1),days=st.to-st.from+1;
+ const {ranges,secs,byDay,period}=trendTimeline(start,end,H.at);
  const kind=st.view===1?['source','agent','route'][st.split]:'model';
  const ok=H.dims.map(([s,m,,status,route])=>sourceOK(s)&&routeOK(route)&&matchModel(m)&&(st.view!==2||st.status==='all'||st.status===status));
  const indexes=H.dims.map(([s,m,,,route])=>({source:s,agent:agentIdx[s],route:routes.indexOf(route),model:modelIDs[m]}));
  const a=sum(),bySrc=H.sources.map(sum),byMod=models.map(sum),byAgent=agents.map(sum),byRoute=routes.map(sum);
  const by={agent:byAgent,model:byMod,source:bySrc,route:byRoute};
- const bins=Array.from({length:isToday?Math.max(1,Math.floor((H.at-start)/secs)+1):days*day/secs},()=>({total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
+ const bins=ranges.map(({start,end})=>({start,end,total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
  const heatMissing=Array.from({length:Math.min(7,days)},()=>Array(24).fill(0)),heatCount=heatMissing.map(row=>row.slice());
  const heat=Array.from({length:Math.min(7,days)},()=>Array(24).fill(0)),ids=[],sessions=new Set();
  let min=st.bucket?Math.max(start,st.bucket[0]):start,max=st.bucket?Math.min(st.bucket[1],end):end;
@@ -415,7 +443,7 @@ function scope(){
   let ts=T[i];if(ts>=max)continue;if(ts<min)break;if(!ok[D[i]])continue;
   const ix=indexes[D[i]],total=tok(i),off=ts-start,di=Math.floor(off/day);
   add(a,i,total);add(bySrc[ix.source],i,total);add(byMod[ix.model],i,total);add(byAgent[ix.agent],i,total);add(byRoute[ix.route],i,total);add(dayList[di],i,total);if(S[i])sessions.add(S[i]);ids.push(i);
-  const val=st.metric===0?total:st.metric===1?1:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[Math.floor(off/secs)];
+  const val=st.metric===0?total:st.metric===1?1:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[byDay?byDay[di]:Math.floor(off/secs)];
   b.count++;b.total+=val;b.values[key]=(b.values[key]||0)+val;
   const hd=days>7?(Math.floor((start+offset)/day)+di+3)%7:di,hh=Math.floor(off/hr)%24;
   heat[hd][hh]+=val;
@@ -430,7 +458,7 @@ function scope(){
  const list=ranked(kind);
  let keys=list.slice(0,4);
  if(list.length>4)keys=[...list.slice(0,3),{i:-1,g:list.slice(3).reduce((g,e)=>{for(const key of ['n','t','usd','priced','manual','swe','sweList','sweUsd'])g[key]+=e.g[key];return g},sum()),v:list.slice(3).reduce((n,e)=>n+e.v,0),name:'其他',c:['#ffb45d','#949db6','#ea83a1','#7ccde8'].find(c=>!list.slice(0,3).some(k=>k.c===c))}];
- return{a,bySrc,byMod,bins,dayList,heat,heatMissing,heatCount,ids,days,secs,start,end,sessions:sessions.size,keys,list,metric,kind,agentList:ranked('agent'),sourceList:ranked('source')};
+ return{a,bySrc,byMod,bins,dayList,heat,heatMissing,heatCount,ids,days,secs,period,start,end,sessions:sessions.size,keys,list,metric,kind,agentList:ranked('agent'),sourceList:ranked('source')};
 }
 
 function toolbar(){
@@ -473,7 +501,8 @@ let anchorDay,rolloverTimer;
 const rangeAnchor=()=>dayNum(imported?H.at:Date.now()/1000);
 function rangesFor(d){
  return [[imported?'最后一天':'今天',d,d],[imported?'前一天':'昨天',d-1,d-1],
-         ['近 7 天',d-6,d],['近 30 天',d-29,d]];
+         ['近 7 天',d-6,d],['近 30 天',d-29,d],
+         ...(live||dayNum(H.at)>=364?[['近一年',d-364,d]]:[])];
 }
 function alignRange(){
  anchorDay=rangeAnchor();
@@ -505,11 +534,18 @@ function noCoverage(){
 function render(){
  alignRange();
  hidePop();hideTip();R=scope();st.page=Math.max(0,Math.min(st.page,Math.ceil(R.ids.length/pageSize)-1));toolbar();
+ if(needsYear()){
+  $('#toolbar [data-act="export"]').disabled=true;
+  return;
+ }
  let msg='';
  if(imported)msg='<div class="notice">'+icon('upload')+'<span>临时预览 · '+full(N)+' 条请求，截止 '+date(H.at)+(H.omitted?'，跳过 '+full(H.omitted)+' 条无效或范围外记录':'')+'</span><button data-act="restore">返回本地快照 '+icon('go')+'</button></div>';
  if(H.warnings?.length)msg+='<div class="notice warn">'+icon('info')+'<span>'+esc(H.warnings.join(' '))+'</span></div>';
+ if(N&&T[N-1]>=R.start+day&&(R.days>30||R.end<=T[N-1])){
+  msg+='<div class="notice">'+icon('calendar')+'<span>当前来源最早的可用记录为 '+date(T[N-1])+'，更早的日期没有可用记录。</span></div>';
+ }
  const chosen=selectedInfo();
- const chips=(st.bucket||st.model!=='all'||st.source!=='all'||st.status!=='all'||st.route!=='all')?'<div class="pills">'+chosen.items+(st.bucket?'<button data-act="clearbucket">'+md(st.bucket[0])+' '+hm(st.bucket[0])+' – '+(hm(st.bucket[1])==='00:00'?'24:00':hm(st.bucket[1]))+' '+icon('close')+'</button>':'')+(st.route!=='all'?'<button data-act="unroute"><span>'+esc(routes[+st.route])+'</span>'+icon('close')+'</button>':'')+'<button class="textbtn" data-act="clear">'+icon('close')+'清除筛选</button></div>':'';
+ const chips=(st.bucket||st.model!=='all'||st.source!=='all'||st.status!=='all'||st.route!=='all')?'<div class="pills">'+chosen.items+(st.bucket?'<button data-act="clearbucket">'+bucketLabel(st.bucket)+' '+icon('close')+'</button>':'')+(st.route!=='all'?'<button data-act="unroute"><span>'+esc(routes[+st.route])+'</span>'+icon('close')+'</button>':'')+'<button class="textbtn" data-act="clear">'+icon('close')+'清除筛选</button></div>':'';
  const uncovered=!imported&&R.start>H.at;
  if(!uncovered)msg+=coverageNotice();
  if(!uncovered&&R.a.n&&(missing(R.a)||R.a.manual||R.a.swe)){
@@ -531,7 +567,8 @@ const switcher=(type,options,cur)=>'<div class="seg '+(type==='mode'?'layout':''
 const linkKey=k=>k.i<0?'data-act="distribution"':'data-group="'+R.kind+','+k.i+'"';
 function charts(){
  let cap=labels[R.kind]+'分布 <small class="shareBasis">'+(costMode()?'费用':st.metric?'请求':'Token')+' 占比</small>',group='个'+(R.kind==='route'?'途径':labels[R.kind]);
- return '<div class="split"><section class="panel trend"><div class="hd"><h2>'+(costMode()?'费用趋势':'用量趋势')+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map(k=>'<button '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">查看全部 '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map(k=>rank(k)).join('')+'</div>':none())+'</section></div>';
+ const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
+ return '<div class="split"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map(k=>'<button '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">查看全部 '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map(k=>rank(k)).join('')+'</div>':none())+'</section></div>';
 }
 function rank(k){
  const g=k.g;
@@ -558,6 +595,16 @@ function donut(group){
 }
 function binValue(b,k){return k.i>=0?b.values[k.name]||0:b.total-R.keys.slice(0,3).reduce((t,o)=>t+(b.values[o.name]||0),0)}
 const num=n=>Math.round(n*100)/100;
+function bucketLabel([start,end]){
+ if(R.period!=='fixed')return daySpan(start,end);
+ return md(start)+' '+hm(start)+' – '+(hm(end)==='00:00'?'24:00':hm(end));
+}
+function intervalTitle(b){
+ if(R.period!=='fixed')return daySpan(b.start,b.end);
+ if(R.secs===day)return md(b.start);
+ const stop=Math.min(b.end,H.at);
+ return md(b.start)+' · '+hm(b.start)+' – '+(stop===b.end&&hm(stop)==='00:00'?'24:00':hm(stop));
+}
 function drawChart(){
  const el=$('#plot');if(!el)return;
  if(!R.a.n){el.innerHTML=none();return}
@@ -572,10 +619,17 @@ function drawChart(){
   let yy=y(j*gap);
   lines+='<line x1="'+left+'" x2="'+(w-right)+'" y1="'+yy+'" y2="'+yy+'" stroke="var(--grid)" '+(j?'stroke-dasharray="3 4"':'')+'/><text x="'+(left-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(costMode()?axisUSD(gap*j):short(gap*j,2))+'</text>';
  }
- let skip=R.days===1?Math.max(1,Math.ceil(n/(w<480?5:9))):R.days===2?(w<480?6:4):R.days<=7?day/R.secs*(w<390&&R.days>5?2:1):R.days<=14?(w<600?6:4):(w<480?7:w<700?5:3);
+ const calendar=R.period!=='fixed';
+ const skip=calendar?Math.max(1,Math.ceil((R.period==='month'?56:44)/step)):R.days===1?Math.max(1,Math.ceil(n/(w<480?5:9))):R.days===2?(w<480?6:4):R.days<=7?day/R.secs*(w<390&&R.days>5?2:1):R.days<=14?(w<600?6:4):(w<480?7:w<700?5:3);
  for(let [i,b] of R.bins.entries()){
-  let xx=x(i),t=R.start+R.secs*i;
-  if(i%skip===0){
+  let xx=x(i),t=b.start;
+  if(calendar){
+   if(i===0||i===n-1||i%skip===0&&n-1-i>=skip){
+    const label=R.period==='month'?date(t).slice(0,7).replace('-','/'):md(t);
+    const tx=Math.min(w-(R.period==='month'?25:18),Math.max(left+10,xx));
+    lines+='<text x="'+tx+'" y="'+(base+23)+'" text-anchor="middle">'+label+'</text>';
+   }
+  }else if(i%skip===0){
    let label=R.days===1?hm(t):R.days===2?(hm(t)==='00:00'?md(t):hm(t)):md(t),tx=R.days>=3&&R.days<=14?Math.min(w-20,x(i)+(day/R.secs-1)*step*.5):xx;
    if(tx<w-13)lines+='<text x="'+tx+'" y="'+(base+23)+'" text-anchor="middle">'+label+'</text>'
   }
@@ -592,11 +646,11 @@ function drawChart(){
    }
    body+='</g>';
   }
-  if(t<=H.at)hits+='<rect class="hit" role="button" tabindex="0" aria-label="'+stamp(t)+'，'+(costMode()&&b.missing&&b.missing===b.count?'未计价':metricText(b.total))+'，查看明细" data-bin="'+i+'" x="'+(xx-step/2)+'" width="'+step+'" y="0" height="'+(base+9)+'"/>';
+  if(t<=H.at)hits+='<rect class="hit" role="button" tabindex="0" aria-label="'+intervalTitle(b)+'，'+(costMode()&&b.missing&&b.missing===b.count?'未计价':metricText(b.total))+'，查看明细" data-bin="'+i+'" x="'+(xx-step/2)+'" width="'+step+'" y="0" height="'+(base+9)+'"/>';
  }
  if(st.mode){
   for(let [j,k] of R.keys.entries()){
-   let pts=R.bins.flatMap((b,i)=>R.start+i*R.secs<=H.at?[[x(i),y(binValue(b,k))]]:[]);if(!pts.length)continue;
+   let pts=R.bins.flatMap((b,i)=>b.start<=H.at?[[x(i),y(binValue(b,k))]]:[]);if(!pts.length)continue;
    let d='M'+pts[0].join(' ');
    for(let i=1;i<pts.length;i++){
     let [a,b]=pts[i-1],[c,d2]=pts[i],m=(a+c)/2;
@@ -623,7 +677,7 @@ function agentPanel(){
 }
 function spark(k){
  if(costMode()&&!k.g.priced)return '<span class="muted">—</span>';
- const data=R.bins.filter((b,i)=>R.start+i*R.secs<=H.at).map(b=>b.values[k.name]||0),peak=Math.max(1,...data),n=data.length;
+ const data=R.bins.filter(b=>b.start<=H.at).map(b=>b.values[k.name]||0),peak=Math.max(1,...data),n=data.length;
  const points=data.map((v,i)=>num(i*92/Math.max(n-1,1))+','+num(24-21*v/peak)).join(' ');
  return '<svg class="spark" viewBox="-2 0 96 28" style="color:'+k.c+'" aria-hidden="true"><polygon fill="currentColor" opacity=".12" points="0,26 '+points+' 92,26"/><polyline fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" points="'+points+'"/>'+(n===1?'<circle cx="0" cy="3" fill="currentColor" r="2"/>':'')+'</svg>';
 }
@@ -665,7 +719,7 @@ function heatPanel(){
 }
 function daily(){
  let rows=R.dayList.map((g,i)=>R.start+i*day>H.at?'<tr><td class="left">'+date(R.start+i*day)+'</td><td colspan="10" class="muted">尚未采集</td></tr>': '<tr><td class="left">'+date(R.start+i*day)+'</td><td>'+full(g.n)+'</td>'+costCell(g)+'<td>'+full(g.i)+'</td><td>'+full(g.c)+'</td><td>'+full(g.w)+'</td><td>'+full(g.o)+'</td><td><strong>'+full(g.t)+'</strong></td><td>'+pct(g.c,g.c+g.i+g.w,2)+'</td><td>'+elapsed(g.f/g.fc)+'</td><td><button data-day="'+(i+st.from)+'">明细 '+icon('next')+'</button></td></tr>').reverse().join('');
- return '<section class="panel tablepanel"><div class="hd"><h2>每日用量</h2><span class="muted">含缓存 · 北京时间</span></div><div class="scroll"><table><thead><tr><th class="left">日期</th><th>请求数</th><th>预估费用</th><th>新输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>Token 总量</th><th>命中率</th><th>平均首字</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'
+ return '<section class="panel tablepanel daily"><div class="hd"><h2>每日用量</h2><span class="muted">含缓存 · 北京时间</span></div><div class="scroll"><table><thead><tr><th class="left">日期</th><th>请求数</th><th>预估费用</th><th>新输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>Token 总量</th><th>命中率</th><th>平均首字</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'
 }
 const pageSize=25;
 const COLS=[['time','时间'],['','来源 / Agent'],['','模型'],['total','Token 总量'],['usd','预估费用'],['input','新输入'],['cache','缓存读写'],['out','输出'],['first','首字耗时'],['duration','总耗时'],['','状态']];
@@ -701,7 +755,7 @@ function request(r){
 }
 function info(){
  const additional=H.orca?'本次另合并了 '+H.orca+' 个 Orca 托管的 Devin 会话库，按账号编号末六位区分。Devin Local 是默认目录，可能包含使用系统登录的 Orca 会话。':'';
- const source=live?'当前统计 '+sourceTitle()+'，'+syncLabel()+'。右上角默认刷新今天，保留此前日期的记录。只查看历史日期或按住 Shift 点击时会重新核对近 30 天。可在 Orca 设置 → 插件 → Token Atlas 调整数据来源、刷新频率和状态栏。'+additional:imported?'正在预览你选择的 CSV。按最后一条记录所在日期向前展示 30 个自然日。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
+ const source=live?'当前统计 '+sourceTitle()+'，'+syncLabel()+'。近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。日常只刷新今天，查看历史日期或按住 Shift 点击刷新时会核对已加载的整个时段。可在 Orca 设置 → 插件 → Token Atlas 调整数据来源、刷新频率和状态栏。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
  dialogue('数据来源与更新','<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div><h3>如何更新？</h3><p>'+source+'</p><h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。记录方式表示数据来自本地会话、网关或导入文件。</p><h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消，排除网关本地拒绝。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p><h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含账号标识末六位，分享前请检查。</p>')
 }
 
@@ -713,8 +767,13 @@ document.addEventListener('input',ev=>{
  $('#popover .emptySearch').hidden=!!hits;$('#popover').scrollTop=0;
 });
 
+function calendarBounds(){
+ return live?[rangeAnchor()-364,rangeAnchor()]:[0,dayNum(H.at)];
+}
 function calendar(){
- dialogue('自定义日期','<p>可选范围为 '+date(H.begin)+' 至 '+date(H.at)+'，含首尾两天。</p><form id="dates"><div class="datepair">'+[st.from,st.to].map(d=>Math.min(dayNum(H.at),Math.max(0,d))).map((d,i)=>'<label>'+(i?'结束日期':'起始日期')+'<input type="date" name="d'+i+'" min="'+date(H.begin)+'" max="'+date(H.at)+'" value="'+date(asTime(d))+'" required></label>').join('')+'</div><p id="dateerr" style="color:var(--bad)"></p><button class="ctrl main" type="submit">应用范围</button></form>')
+ const [first,last]=calendarBounds(),min=date(asTime(first)),max=date(asTime(last));
+ const note=first<0?'超出当前快照的日期会自动加载历史记录。':'';
+ dialogue('自定义日期','<p>可选范围为 '+min+' 至 '+max+'，含首尾两天。'+note+'</p><form id="dates"><div class="datepair">'+[st.from,st.to].map(d=>Math.min(last,Math.max(first,d))).map((d,i)=>'<label>'+(i?'结束日期':'起始日期')+'<input type="date" name="d'+i+'" min="'+min+'" max="'+max+'" value="'+date(asTime(d))+'" required></label>').join('')+'</div><p id="dateerr" style="color:var(--bad)"></p><button class="ctrl main" type="submit">应用范围</button></form>')
 }
 function distribution(){
  dialogue(labels[R.kind]+'分布','<p style="margin-bottom:13px">共 '+(costMode()?totalCost(R.a):metricText(R.a[R.metric]))+'。选择一项以筛选看板。</p>'+R.list.map(k=>rank(k)).join(''))
@@ -785,9 +844,9 @@ function heatText(j,i){
 function tipFor(el,x,y){
  const d=el.dataset;
  if(d.bin!==undefined){
-  const j=+d.bin,b=R.bins[j],t=R.start+R.secs*j;
+  const b=R.bins[+d.bin];
   const mark=$('#mark');mark.setAttribute('opacity','.7');mark.setAttribute('x',el.getAttribute('x'));
-  let end=Math.min(t+R.secs,H.at),time=md(t)+(R.secs<day?' · '+hm(t)+' – '+(end===t+R.secs&&hm(end)==='00:00'?'24:00':hm(end)):'');
+  const time=intervalTitle(b);
   tooltip('<div class="tt">'+time+'</div><div class="big">'+(costMode()?(b.missing&&b.missing===b.count?'未计价':dollarsFor(b.total)+(b.missing?'+':'')):metricText(b.total))+'</div>'+R.keys.map(k=>'<div class="row">'+dot(k.c)+esc(k.name)+'<b>'+(costMode()?priceAt(b,k):full(binValue(b,k)))+'</b></div>').join(''),x,y)
  }else if(d.help){
   tooltip(d.help.split('｜').map(s=>'<div>'+esc(s)+'</div>').join(''),x,y)
@@ -807,8 +866,10 @@ document.addEventListener('keydown',ev=>{
 document.addEventListener('submit',ev=>{
  if(ev.target.id!=='dates')return;ev.preventDefault();const form=new FormData(ev.target);
  const [f,t]=['d0','d1'].map(k=>dayNum(Date.parse(form.get(k)+'T00:00:00+08:00')/1000));
- if(!(f>=0&&t<=dayNum(H.at)&&f<=t)){$('#dateerr').textContent='请选择有效的起止日期，结束日期不能早于开始日期。';return}
- $('#modal').close();update({preset:null,from:f,to:t,bucket:null})
+ const [first,last]=calendarBounds();
+ if(!(f>=first&&t<=last&&f<=t)){$('#dateerr').textContent='请选择有效的起止日期，结束日期不能早于开始日期。';return}
+ $('#modal').close();update({preset:null,from:f,to:t,bucket:null});
+ if(needsYear())requestYear();
 });
 function update(changes,scroll=false){Object.assign(st,{page:0},changes);render();if(scroll)window.scrollTo(0,0)}
 function drill(bucket=null,extra={}){update({view:2,bucket,status:'all',...extra},true)}
@@ -819,6 +880,7 @@ document.addEventListener('click',ev=>{
  if(!el){hidePop();return}
 
  const d=el.dataset;
+ if(d.act==='history'){if(!R)st.preset=4;requestYear();return}
  if(d.act==='sync'){refreshLive(ev.shiftKey);return}
  if(d.menu){menu(el);return}
  hidePop();hideTip();
@@ -834,7 +896,11 @@ document.addEventListener('click',ev=>{
   if(v===2){drill();return}
   update({view:v,status:'all',bucket:null,agSort:null},true);return
  }
- if(d.preset!==undefined){update({preset:+d.preset,bucket:null});return}
+ if(d.preset!==undefined){
+  update({preset:+d.preset,bucket:null});
+  if(needsYear())requestYear();
+  return
+ }
  if(d.latest!==undefined){const last=dayNum(H.at);update({preset:null,from:last,to:last,bucket:null});return}
  if(d.source!==undefined){
   st.source=d.source;
@@ -857,7 +923,7 @@ document.addEventListener('click',ev=>{
 
  if(d.metric!==undefined){update({metric:+d.metric,agSort:null});return}
  if(d.mode!==undefined){update({mode:+d.mode});return}
- if(d.bin!==undefined){let time=R.start+R.secs*(+d.bin);if(R.bins[+d.bin].count)drill([time,time+R.secs]);else toast('该时段没有记录');return}
+ if(d.bin!==undefined){const b=R.bins[+d.bin];if(b.count)drill([b.start,b.end]);else toast('该时段没有记录');return}
  if(d.cell){
   let [j,h]=d.cell.split(',').map(Number);
   if(R.days<=7){const t=R.start+j*day+h*hr;if(R.heat[j][h]||R.ids.some(i=>T[i]>=t&&T[i]<t+hr))drill([t,t+hr]);else toast('该时段没有记录');return}
