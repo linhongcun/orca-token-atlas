@@ -1,0 +1,213 @@
+import {randomBytes} from 'node:crypto';
+import {aggregate,midnight,now,pack,packAsync,PART,ratesFrom,statusItem,validRate} from './usage.mjs';
+import {mergeToday} from './merge.mjs';
+import {localFiles} from './local.mjs';
+import {quoteRows,sweModeOrDefault} from './editor/pricing.js';
+
+const defaults={interval:5,source:'all',bar:'both'};
+function settings(input){
+  return {
+    interval:[0,5,10,15,30,60].includes(input.interval)?input.interval:defaults.interval,
+    source:['magpie','orca','all'].includes(input.source)?input.source:defaults.source,
+    bar:['tokens','cost','both','off'].includes(input.bar)?input.bar:defaults.bar
+  };
+}
+const rateKey='model-rates-v1';
+const modeKey='swe21-mode-v1';
+const uid=()=>randomBytes(12).toString('hex');
+const blockSize=PART/4*3; // Encode only the requested part, aligned to base64 triplets.
+const parts=bytes=>Math.ceil((bytes?.length||0)/blockSize);
+function makePatch(value,base,n,remap){
+  if(!n||n>=value.header.n||remap.sessions.length>160000)return null;
+  const header={...value.header,n,remap};
+  const bytes=pack({header,columns:value.columns.map(col=>col.subarray(0,n))});
+  return {base,bytes};
+}
+let active;
+
+export function service(orca,files,clock=now){
+  let cfg=defaults,rates=new Map(),cache=new Map(),data=null,snapshot=null,patch=null,version=uid(),revision=uid();
+  let job=null,epoch=0,timer,stopped=false,next=Infinity,lastDay=midnight(clock()),error='',initializing=true;
+  let pendingSettings=Promise.resolve(),saving=Promise.resolve();
+  let sweMode='list',quotes;
+  const subscriptions=[];
+  function summary(range){
+    const k=midnight(clock())+':'+range;
+    if(!quotes&&data)quotes=quoteRows(data.header,data.columns,rates,sweMode);
+    if(!cache.has(k))cache.set(k,aggregate(data,rates,range,clock(),sweMode,quotes));
+    return {...cache.get(k),interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error};
+  }
+  function state(){
+    return {version,revision,parts:parts(snapshot),interval:cfg.interval,source:cfg.source,
+      patch:patch?{base:patch.base,parts:parts(patch.bytes)}:null,scanDays:job?.days??0,
+      at:data?.header.at||0,rates:[...rates],sweMode,busy:!!job||initializing,error};
+  }
+  function announce(){
+    if(stopped)return;
+    const today=summary('today');
+    orca.host.call('statusBar.update',statusItem(today,cfg.bar)).catch(()=>orca.log('状态栏更新失败'));
+    orca.panels.post('changed',{at:today.at,version,revision,busy:today.busy});
+  }
+  function accept(value,bytes,update=null){
+    cache.clear();quotes=null;data=value;snapshot=bytes;version=uid();
+    patch=update&&update.bytes.length<bytes.length?update:null;
+  }
+  function schedule(){
+    next=cfg.interval?clock()+cfg.interval*60:Infinity;
+  }
+  function start(full){
+    if(stopped||initializing||job)return {ok:false,error:'正在更新，请稍候。'};
+    const key=epoch,scope=cfg.source,controller=new AbortController(),startedDay=midnight(clock());
+    const current=()=>!stopped&&key===epoch&&!controller.signal.aborted;
+    job=controller;
+    const partial=!full&&data?.header.sessionKeys&&midnight(data.header.at)===startedDay;
+    controller.days=partial?1:30;
+    schedule();announce();
+    async function collect(){
+      try{
+        let value=await files.scan(scope,controller.days,controller.signal),update=null;
+        if(!current())return;
+        if(partial){
+          const n=value.header.n,remap={};
+          try{
+            if(value.header.sourceKey!==data.header.sourceKey ||
+               JSON.stringify(value.header.warnings)!==JSON.stringify(data.header.warnings))throw Error('sources');
+            value=mergeToday(data,value,remap);
+          }catch{
+            controller.days=30;announce();
+            value=await files.scan(scope,30,controller.signal);
+          }
+          if(controller.days===1&&current())update=makePatch(value,version,n,remap);
+        }
+        if(!current())return;
+        if(!value.header.n||midnight(value.header.at)!==midnight(clock()))throw Error('incomplete');
+        const bytes=await packAsync(value);
+        if(!current())return;
+        if(midnight(value.header.at)!==midnight(clock()))throw Error('rollover');
+        error='';
+        try{await files.save(scope,bytes)}catch{error='已更新，本次快照未能写入本地缓存。'}
+        if(current())accept(value,bytes,update);
+      }catch(e){
+        if(current())error=e.publicMessage||'本次刷新失败，请稍后重试。';
+      }finally{
+        if(current()){
+          job=null;
+          if(cfg.interval&&midnight(clock())!==startedDay)next=clock();
+          else if(clock()>=next)schedule();
+          announce();
+        }
+      }
+    }
+    controller.done=collect();
+    return {ok:true};
+  }
+  function tick(){
+    if(stopped||initializing)return;
+    const today=midnight(clock());
+    if(today!==lastDay){
+      lastDay=today;cache.clear();announce();
+      if(cfg.interval)next=clock();
+    }
+    if(!job&&clock()>=next)start(false);
+  }
+  async function configure(initial=false){
+    const updated=settings(await orca.settings.get());
+    if(stopped)return;
+    const prev=cfg;cfg=updated;
+    if(initial||cfg.source!==prev.source){
+      epoch++;initializing=true;error='';
+      job?.abort();job=null;accept(null,null);announce();
+      try{
+        const saved=await files.load(cfg.source);
+        if(saved)accept(saved.data,saved.bytes);
+      }catch{error='缓存无法读取，请重新刷新。'}
+      if(stopped)return;
+      initializing=false;
+      if(cfg.interval||!initial)start(true);
+      else announce();
+    }else{
+      if(prev.interval!==cfg.interval){
+        schedule();
+        if(!prev.interval&&cfg.interval&&!job)start(false);
+      }
+      announce();
+    }
+  }
+  async function setRate({name,value}={}){
+    if(typeof name!=='string'||!name||name.length>512||!(value===null||validRate(value)))return {ok:false};
+    const nextRates=new Map(rates);
+    if(value===null)nextRates.delete(name);else nextRates.set(name,value);
+    if(nextRates.size>300)return {ok:false};
+    await orca.storage.set(rateKey,[...nextRates]);
+    rates=nextRates;return reprice();
+  }
+  async function setSweMode({mode}={}){
+    if(sweModeOrDefault(mode)!==mode)return {ok:false};
+    await orca.storage.set(modeKey,mode);
+    sweMode=mode;return reprice();
+  }
+  function reprice(){
+    revision=uid();cache.clear();quotes=null;announce();
+    return {ok:true,revision,rates:[...rates],sweMode};
+  }
+  async function open(kind){
+    try{await files.open(kind);return {ok:true}}
+    catch{return {ok:false,error:kind==='dashboard'?'请从标签页的「＋」菜单选择 Token Atlas 用量看板。':'请在工作区右侧栏点击 Token Atlas。'}}
+  }
+  async function initialize(){
+    try{rates=ratesFrom(await orca.storage.get(rateKey))}
+    catch{orca.log('自定义单价读取失败')}
+    try{sweMode=sweModeOrDefault(await orca.storage.get(modeKey))}
+    catch{orca.log('SWE-2.1 计价方式读取失败')}
+    await configure(true);
+    if(stopped)return;
+    subscriptions.push(orca.settings.onDidChange(()=>{
+      pendingSettings=pendingSettings.then(()=>configure()).catch(()=>{
+        error='暂时无法更新插件设置。';announce();
+      });
+    }));
+    // Real wall clock, so sleep and a change of Beijing date do not pile up jobs.
+    timer=setInterval(tick,10000);timer.unref?.();
+  }
+  function launch(){
+    const ready=initialize().catch(()=>{
+      initializing=false;error='无法读取插件配置，请在 Orca 中重启 Token Atlas。';announce();
+    });
+    const handle=(name,fn)=>subscriptions.push(orca.panels.handle(name,async (input)=>{
+      await ready;return fn(input||{});
+    }));
+    handle('summary',p=>summary(['7d','30d','yesterday'].includes(p.range)?p.range:'today'));
+    handle('refresh',p=>start(p.full===true));
+    handle('open',()=>open('dashboard'));
+    handle('state',state);
+    handle('part',({version:id,index,base})=>{
+      const bytes=base===undefined?snapshot:patch&&base===patch.base?patch.bytes:null;
+      if(!bytes||id!==version||!Number.isInteger(index)||index<0||index*blockSize>=bytes.length)return null;
+      return bytes.toString('base64',index*blockSize,Math.min(bytes.length,(index+1)*blockSize));
+    });
+    for(const [name,save] of [['rate',setRate],['sweMode',setSweMode]])handle(name,v=>{
+      saving=saving.then(()=>save(v)).catch(()=>({ok:false}));return saving;
+    });
+    const command=(name,fn)=>subscriptions.push(orca.commands.register(name,async()=>{
+      await ready;const result=await fn();return result.ok?(name==='atlas.refresh'?'正在更新近 30 天的用量':''):result.error;
+    }));
+    command('atlas.overview',()=>open('usage'));
+    command('atlas.dashboard',()=>open('dashboard'));
+    command('atlas.refresh',()=>start(true));
+    return ready;
+  }
+  async function stop(){
+    stopped=true;clearInterval(timer);
+    for(const sub of subscriptions)sub.dispose();
+    job?.abort();
+    await Promise.allSettled([job?.done,saving]);
+  }
+  return {launch,stop,tick,settle:async()=>{await pendingSettings;await job?.done}};
+}
+export default function activate(orca){
+  active=service(orca,localFiles());
+  return active.launch();
+}
+export async function deactivate(){
+  await active?.stop();active=undefined;
+}

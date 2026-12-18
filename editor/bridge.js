@@ -1,0 +1,93 @@
+// Read only the data block. Never render, import or run the open document as HTML.
+export function block(text) {
+  const tag = '<script type="application/octet-stream" id="snapshot">';
+  const pos = text.indexOf(tag);
+  const end = text.indexOf('</script>', pos + tag.length);
+  if (pos < 0 || end < 0) throw Error('missing');
+  const value = text.slice(pos + tag.length, end).trim();
+  if (!value || value.length % 4 || /[^a-zA-Z0-9+/=]/.test(value)) throw Error('encoding');
+  return value;
+}
+
+export async function watch(show) {
+  const session = await orca.document.session();
+  session.onReplace(show);
+  show(session.value);
+  return session;
+}
+
+export async function decode(text) {
+  return decodeBase64(block(text));
+}
+
+// Only a client with the exact previous snapshot may reuse its historical tail.
+// D and S index per-version tables; keep the other eight columns byte-for-byte.
+export function restoreHistory(previous,prefix) {
+  const {header:a,columns:old}=previous;
+  const {header:{remap,...header},columns:fresh}=prefix;
+  const {skip,dims,sessions}=remap;
+  const start=header.begin+29*86400;
+  const rows=header.n+ a.n-skip;
+  if(a.begin!==header.begin||a.at<start||header.at<a.at||
+    !Number.isSafeInteger(skip)||skip<0||skip>a.n||rows*40>96*1024*1024||
+    !Array.isArray(dims)||dims.length!==a.dims.length||!Array.isArray(sessions)||sessions[0]!==0||
+    fresh[0][header.n-1]<start||(skip&&old[0][skip-1]<start)||(skip<a.n&&old[0][skip]>=start))
+    throw Error('patch base');
+  const columns=old.map((col,k)=>{
+    const next=new Uint32Array(rows);
+    next.set(fresh[k]);
+    if(k===1||k===8){
+      const map=k===1?dims:sessions;
+      for(let i=skip,j=header.n;i<a.n;i++,j++){
+        const v=map[col[i]];
+        if(!Number.isSafeInteger(v)||v<0||v>=(k===1?header.dims.length:rows+1)||
+           (k===8&&col[i]&&!v))throw Error('patch index');
+        next[j]=v;
+      }
+    }else next.set(col.subarray(skip),header.n);
+    return next;
+  });
+  return {header:{...header,n:rows},columns};
+}
+
+export async function decodeBase64(value) {
+  const raw = typeof Uint8Array.fromBase64 === 'function'
+    ? Uint8Array.fromBase64(value)
+    : Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
+  const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const chunks = [];
+  let bytes = 0;
+  const reader = stream.getReader();
+  for (;;) {
+    const {value,done} = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    if (bytes > 96 * 1024 * 1024) { await reader.cancel(); throw Error('large'); }
+    chunks.push(value);
+  }
+  const buffer = await new Blob(chunks).arrayBuffer();
+  const bin = new Uint8Array(buffer), nl = bin.indexOf(10);
+  if (nl < 1 || nl > 4 * 1024 * 1024) throw Error('header');
+  const header = JSON.parse(new TextDecoder().decode(bin.subarray(0,nl)));
+  const {schema,n,begin,at,sources,agents,dims,orca:count,warnings} = header;
+  const start = (nl+4)&~3, width = schema === 2 ? 10 : 9;
+  const label = s => typeof s === 'string' && s.length <= 512;
+  const labels = arr => Array.isArray(arr) && arr.every(label);
+  if (![1,2].includes(schema) || !Number.isSafeInteger(n) || n<1 ||
+      buffer.byteLength !== start+n*width*4 || !Number.isInteger(at) || !Number.isInteger(begin) ||
+      begin<0 || at>0xffffffff || at<begin || at-begin>=30*86400 || (begin+28800)%86400 ||
+      !labels(sources) || !sources.length || sources.length > 2048 ||
+      (agents!==undefined && (!labels(agents) || agents.length!==sources.length)) ||
+      (count!==undefined && (!Number.isInteger(count) || count<0 || count>sources.length)) ||
+      (warnings!==undefined && !labels(warnings)) ||
+      !Array.isArray(dims) || dims.length>50000 || !dims.every(d => Array.isArray(d) &&
+       d.length===5 && Number.isInteger(d[0]) && d[0]>=0 && d[0]<sources.length &&
+       d.slice(1).every(label) && ['正常','失败','取消'].includes(d[3]))) throw Error('format');
+  const columns = Array.from({length:width}, (_,i)=>new Uint32Array(buffer,start+n*4*i,n));
+  for (let i=0; i<n; i++) {
+    const t=columns[0][i];
+    if (t<begin || t>at || columns[1][i]>=dims.length) throw Error('row');
+  }
+  if (schema===1) columns.push(new Uint32Array(n).fill(0xffffffff));
+  return {header,columns};
+}

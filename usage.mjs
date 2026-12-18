@@ -1,0 +1,109 @@
+import {gzip, gzipSync, gunzipSync} from 'node:zlib';
+import {promisify} from 'node:util';
+import {PRICE_UNIT,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
+
+export const DAY=86400, UNKNOWN=0xffffffff, PART=512*1024;
+export const midnight=t=>Math.floor((t+28800)/DAY)*DAY-28800;
+export const now=()=>Math.floor(Date.now()/1000);
+export const clock=t=>new Date((t+28800)*1000).toISOString().slice(5,16).replace('T',' ').replace('-','/');
+const limit=96*1024*1024;
+export function unpack(binary){
+  const bytes=gunzipSync(binary,{maxOutputLength:limit}), end=bytes.indexOf(10);
+  if(end<1||end>4*1024*1024)throw Error('header');
+  const header=JSON.parse(bytes.subarray(0,end).toString());
+  const {schema,n,begin,at,dims,sources,agents}=header;
+  const offset=(end+4)&~3;
+  if(schema!==2||!Number.isInteger(n)||n<0||offset+40*n!==bytes.length||
+     !Number.isInteger(at)||!Number.isInteger(begin)||midnight(begin)!==begin||
+     begin<0||at<begin||at>0xffffffff||at-begin>=30*DAY||
+     !Array.isArray(dims)||dims.length>50000||!Array.isArray(sources)||sources.length>2048||
+     !Array.isArray(agents)||agents.length!==sources.length||
+     ![...agents,...sources].every(x=>typeof x==='string'&&x.length<=512)||
+     !dims.every(d=>Array.isArray(d)&&d.length===5&&Number.isInteger(d[0])&&d[0]>=0&&d[0]<sources.length&&
+       d.slice(1).every(x=>typeof x==='string'&&x.length<=512)&&['正常','失败','取消'].includes(d[3])))throw Error('format');
+  const columns=Array.from({length:10},(_,i)=>new Uint32Array(bytes.buffer,bytes.byteOffset+offset+n*4*i,n));
+  const [t,d]=columns;
+  for(let i=0;i<n;i++)if(t[i]<begin||t[i]>at||d[i]>=dims.length||(i&&t[i]>t[i-1]))throw Error('rows');
+  return {header,columns};
+}
+
+// Keep the per-run session hash table and the random salt in memory only.
+function encode({header,columns}){
+  const {sessionKeys,sourceKey,...safe}=header;
+  const meta=Buffer.from(JSON.stringify(safe)+'\n');
+  const buffer=Buffer.alloc(((meta.length+3)&~3)+header.n*40);
+  meta.copy(buffer);
+  let offset=(meta.length+3)&~3;
+  for(const a of columns){
+    Buffer.from(a.buffer,a.byteOffset,a.byteLength).copy(buffer,offset);
+    offset+=a.byteLength;
+  }
+  return buffer;
+}
+const compress=promisify(gzip);
+export const pack=data=>gzipSync(encode(data),{level:3});
+export const packAsync=data=>compress(encode(data),{level:3});
+export function validRate(input){
+  return Array.isArray(input)&&input.length===4&&input.every(v=>Number.isSafeInteger(v)&&v>=0&&v<=1e12);
+}
+export function ratesFrom(value){
+  return new Map(Array.isArray(value)?value.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&e[0].length<=512&&validRate(e[1])):[]);
+}
+function group(name){
+  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0};
+}
+function add(g,tokens,input,cache,price,origin,list){
+  g.n++;g.tokens+=tokens;g.input+=input;g.cache+=cache;
+  if(price===NO_PRICE)return;
+  g.priced++;g.usd+=price;
+  if(origin===1)g.manual++;
+  if(origin>=2){g.swe++;g.sweList+=list;g.sweUsd+=price}
+}
+const ranked=m=>[...m.values()].sort((a,b)=>b.tokens-a.tokens||b.n-a.n);
+function named(groups,key){
+  if(!groups.has(key))groups.set(key,group(key));
+  return groups.get(key);
+}
+export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quotes){
+  const len=range==='30d'?30:range==='7d'?7:1;
+  const start=midnight(ts)-(range==='yesterday'?1:len-1)*DAY,stop=start+len*DAY;
+  const total=group('全部'),byModel=new Map(),bySource=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
+  if(data){
+    const {header:h,columns:[T,D,I,O,C,W]}=data;
+    const {values,origins}=quotes||quoteRows(h,data.columns,rates,sweMode);
+    for(let i=0;i<h.n;i++){
+      if(T[i]<start)break;
+      if(T[i]>=stop)continue;
+      const d=D[i],[src,model]=h.dims[d],input=I[i]+C[i]+W[i],tokens=input+O[i];
+      const origin=origins[i],usd=values[i],list=origin>=2?sweListCost(I[i],O[i],C[i]):0;
+      add(total,tokens,input,C[i],usd,origin,list);
+      add(named(byModel,model),tokens,input,C[i],usd,origin,list);
+      add(named(bySource,h.sources[src]),tokens,input,C[i],usd,origin,list);
+      hours[Math.floor((T[i]-start)/3600)%24]+=tokens;
+      days[Math.floor((T[i]-start)/DAY)]+=tokens;
+    }
+  }
+  const models=ranked(byModel),sources=ranked(bySource);
+  for(const g of [total,...models,...sources]){
+    g.usd/=PRICE_UNIT;g.sweList/=PRICE_UNIT;g.sweUsd/=PRICE_UNIT;
+  }
+  const {begin=0,at=0,warnings=[]}=data?.header??{};
+  return {total,models,sources,hours,days,begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
+}
+function compact(n){
+  const scale=n>=1e9?1e9:n>=1e6?1e6:n>=1e3?1e3:1;
+  return String(+(n/scale).toFixed(2))+({1:'',1000:'K',1000000:'M',1000000000:'B'})[scale];
+}
+export function statusItem(summary,mode){
+  const {at,busy,error,total:g,uncovered,interval}=summary;
+  const token=compact(g.tokens)+' Token';
+  const fee=!g.priced&&g.n?'未计价':(g.usd>0&&g.usd<0.01?'<$0.01':'$'+g.usd.toFixed(2))+(g.n>g.priced?'+':'');
+  let text=mode==='tokens'?token:mode==='cost'?fee:compact(g.tokens)+' · '+fee;
+  if(!at||uncovered)text=busy?'用量更新中':error?'用量读取失败':'今日待更新';
+  else if(error||summary.warnings.length)text='! '+text;
+  const tooltip=['Token Atlas · 今天（北京时间）',uncovered?'暂无今日快照':token+' · '+g.n.toLocaleString('en-US')+' 次请求 · 预估 '+fee,
+      g.swe?'SWE-2.1 · '+SWE_MODES[summary.sweMode]+' · Pro / Max / Teams 本地可免额外费用':'',
+      g.n>g.priced?(g.n-g.priced)+' 次未计价':'',at?'快照 '+clock(at):'',busy?'正在更新…':interval?'每 '+interval+' 分钟刷新':'手动刷新',
+      error,...summary.warnings,'点击查看侧栏'].filter(Boolean).join('\n');
+  return {id:'today',text,visible:mode!=='off',tone:error||summary.warnings.length?'warning':'neutral',tooltip};
+}

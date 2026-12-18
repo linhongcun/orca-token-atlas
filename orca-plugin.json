@@ -1,0 +1,60 @@
+{
+  "manifestVersion": 2,
+  "id": "token-atlas",
+  "name": "Token Atlas",
+  "icon": "icon.png",
+  "version": "1.2.2",
+  "description": "在 Orca 查看各模型的 Token、请求、缓存命中率与预估费用。需要 macOS、Magpie 和系统 Python 3。可合并 Orca 托管的多个 Devin 账号。",
+  "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
+  "repository": "https://github.com/linhongcun/orca-token-atlas",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.313" },
+  "execution": "trusted-worker",
+  "main": "main.mjs",
+  "pluginApi": 1,
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "storage:own" }],
+  "contributes": {
+    "panels": [{
+      "id": "usage",
+      "title": "Token Atlas",
+      "entry": "panel/index.html",
+      "icon": {"path":"M3 18 L6 10 M9 21 L15 3 M18 14 L21 6","mode":"stroke"}
+    }],
+    "commands": [
+      { "id": "atlas.overview", "title": "Token Atlas · 打开侧栏" },
+      { "id": "atlas.dashboard", "title": "Token Atlas · 打开完整看板" },
+      { "id": "atlas.refresh", "title": "Token Atlas · 刷新近 30 天用量" }
+    ],
+    "statusBarItems": [
+      { "id": "today", "text": "Token Atlas", "icon": "bar-chart-3", "tooltip": "查看今日 Token 和预估费用", "command": "atlas.overview" }
+    ],
+    "customEditors": [{
+      "id": "token-atlas",
+      "title": "Token Atlas",
+      "icon": "icon.png",
+      "filenames": ["Token Atlas.html"],
+      "extensions": [".token-atlas"],
+      "entry": "editor/index.html",
+      "frame": "isolated",
+      "contentKind": "text"
+    }],
+    "newFiles": [{ "id":"dashboard", "title":"Token Atlas 用量看板", "extension":".token-atlas", "template":"dashboard.token-atlas", "icon":"icon.png" }],
+    "settings": [
+      {
+        "key": "interval", "type": "integer", "title": "自动刷新", "default": 5,
+        "enum": [0,5,10,15,30,60], "enumLabels": ["仅手动","每 5 分钟","每 10 分钟","每 15 分钟","每 30 分钟","每小时"],
+        "description": "启用时读取缓存，自动模式下刷新近 30 天，之后只更新当天。手动刷新可重读全部 30 天。"
+      },
+      {
+        "key": "source", "type": "string", "title": "数据来源", "default":"all",
+        "enum": ["all","magpie","orca"], "enumLabels": ["Magpie 和 Orca 托管的 Devin","仅 Magpie 默认来源","仅 Orca 托管的 Devin"],
+        "description": "所有来源均需要安装 Magpie。读取 Orca 托管账号需在 Magpie 中允许读取 Devin 会话。切换来源后重新采集。"
+      },
+      {
+        "key":"bar","type":"string","title":"今日状态栏","default":"both",
+        "enum":["both","tokens","cost","off"], "enumLabels":["Token 和预估费用","仅 Token","仅预估费用","隐藏"],
+        "description":"按北京时间统计。金额后的 + 表示存在未计价请求。各模型单价可在完整看板的费用明细中设置。"
+      }
+    ]
+  }
+}

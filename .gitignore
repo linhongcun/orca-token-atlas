@@ -1,0 +1,16 @@
+.DS_Store
+.orca/
+__pycache__/
+*.py[cod]
+node_modules/
+.env*
+*.db*
+*.csv
+*.gz
+*.zip
+*.log
+*.png
+!icon.png
+Token Atlas.html
+*.token-atlas
+!dashboard.token-atlas
