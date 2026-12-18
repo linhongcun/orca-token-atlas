@@ -6,13 +6,10 @@ import {quoteRows,sweModeOrDefault} from './editor/pricing.js';
 
 import {readers,selectedReaders,nativeKey} from './sources.mjs';
 
-const defaults={interval:5,source:'native',bar:'both'};
-function settings(input,selected){
-  const source=['magpie','orca','all'].includes(input.source)?input.source:nativeKey(selected);
+function settings(input){
   return {
-    interval:[0,5,10,15,30,60].includes(input.interval)?input.interval:defaults.interval,
-    source,
-    bar:['tokens','cost','both','off'].includes(input.bar)?input.bar:defaults.bar
+    interval:[0,5,10,15,30,60].includes(input.interval)?input.interval:5,
+    bar:['tokens','cost','both','off'].includes(input.bar)?input.bar:'both'
   };
 }
 const grantKey='native-readers-v2';
@@ -32,18 +29,18 @@ function makePatch(value,base,n,remap){
 let active;
 
 export function service(orca,files,clock=now){
-  let cfg=defaults,rates=new Map(),cache=new Map(),data=null,snapshot=null,patch=null,version=uid(),revision=uid();
+  let cfg=settings({}),rates=new Map(),cache=new Map(),data=null,snapshot=null,patch=null,version=uid(),revision=uid();
   let job=null,epoch=0,timer,stopped=false,next=Infinity,lastDay=midnight(clock()),error='',initializing=true;
   let pendingSettings=Promise.resolve(),saving=Promise.resolve();
   let sweMode='list',quotes,selected=[],appearance='auto';
-  const needsAccess=()=>cfg.source==='native-0';
+  const needsAccess=()=>selected.length===0;
   const subscriptions=[];
   // A source is expanded only on demand. Its successful snapshot determines
   // the refresh window, so a failed expansion cannot change subsequent scans.
   const historyDays=()=>data && midnight(data.header.at)-data.header.begin===364*DAY?365:30;
   const historyReady=()=>historyDays()===365&&midnight(data.header.at)===midnight(clock());
   function progress(){
-    return {appearance,access:cfg.source.startsWith('native-')?{readers,selected}:null,
+    return {appearance,access:{readers,selected},
       interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error,
       historyReady:historyReady(),historyPending:job?.days===365||!!job?.expand,
       historyDays:historyDays(),earliest:data?.columns[0].at(-1)??0};
@@ -56,7 +53,7 @@ export function service(orca,files,clock=now){
     return {...cache.get(k),...progress()};
   }
   function state(){
-    return {version,revision,parts:parts(snapshot),source:cfg.source,...progress(),
+    return {version,revision,parts:parts(snapshot),source:nativeKey(selected),...progress(),
       patch:patch?{base:patch.base,parts:parts(patch.bytes)}:null,
       at:data?.header.at||0,rates:[...rates],sweMode};
   }
@@ -85,7 +82,7 @@ export function service(orca,files,clock=now){
   function start(full,windowDays=historyDays(),force=false){
     if(needsAccess())return {ok:false,error:'请先选择要读取的本地来源。'};
     if(stopped||initializing||job)return {ok:false,error:'正在更新，请稍候。'};
-    const key=epoch,scope=cfg.source,controller=new AbortController(),startedDay=midnight(clock());
+    const key=epoch,scope=nativeKey(selected),controller=new AbortController(),startedDay=midnight(clock());
     const current=()=>!stopped&&key===epoch&&!controller.signal.aborted;
     job=controller;
     const partial=!full&&data?.header.sessionKeys&&midnight(data.header.at)===startedDay;
@@ -147,39 +144,42 @@ export function service(orca,files,clock=now){
     }
     if(!job&&clock()>=next)start(false);
   }
-  async function configure(initial=false){
-    const updated=settings(await orca.settings.get(),selected);
+  // Only explicit reader grants determine which cache and sessions may be read.
+  // Older Orca profiles can still have a saved source setting.
+  async function loadSelection(initial=false){
+    if(stopped)return;
+    epoch++;initializing=true;error='';
+    job?.abort();job=null;accept(null,null);announce();
+    if(needsAccess()){
+      initializing=false;next=Infinity;announce();return;
+    }
+    try{
+      const saved=await files.load(nativeKey(selected));
+      if(saved)accept(saved.data,saved.bytes);
+    }catch{error='缓存无法读取，请重新刷新。'}
+    if(stopped)return;
+    initializing=false;
+    if(cfg.interval||!initial)start(true);
+    else announce();
+  }
+  async function configure(){
+    const updated=settings(await orca.settings.get());
     if(stopped)return;
     const prev=cfg;cfg=updated;
-    if(initial||cfg.source!==prev.source){
-      epoch++;initializing=true;error='';
-      job?.abort();job=null;accept(null,null);announce();
-      if(needsAccess()){
-        initializing=false;next=Infinity;announce();return;
-      }
-      try{
-        const saved=await files.load(cfg.source);
-        if(saved)accept(saved.data,saved.bytes);
-      }catch{error='缓存无法读取，请重新刷新。'}
-      if(stopped)return;
-      initializing=false;
-      if(cfg.interval||!initial)start(true);
-      else announce();
-    }else{
-      if(prev.interval!==cfg.interval){
-        schedule();
-        if(!prev.interval&&cfg.interval&&!job)start(false);
-      }
-      announce();
+    if(prev.interval!==cfg.interval){
+      schedule();
+      if(!prev.interval&&cfg.interval&&!job)start(false);
     }
+    announce();
   }
   async function grant({ids}={}){
-    if(!cfg.source.startsWith('native-')||!Array.isArray(ids))return {ok:false};
+    if(!Array.isArray(ids))return {ok:false};
     const choice=selectedReaders(ids);
     if(choice.length!==ids.length)return {ok:false};
     await orca.storage.set(grantKey,choice);
+    if(nativeKey(choice)===nativeKey(selected))return {ok:true};
     selected=choice;
-    await configure();
+    await loadSelection();
     return {ok:true};
   }
   async function setRate({name,value}={}){
@@ -226,7 +226,8 @@ export function service(orca,files,clock=now){
       const saved=await orca.storage.get(appearanceKey);
       if(validAppearance(saved))appearance=saved;
     }catch{orca.log('外观偏好读取失败，已跟随 Orca')}
-    await configure(true);
+    cfg=settings(await orca.settings.get());
+    await loadSelection(true);
     if(stopped)return;
     subscriptions.push(orca.settings.onDidChange(()=>{
       pendingSettings=pendingSettings.then(()=>configure()).catch(()=>{

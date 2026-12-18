@@ -1,33 +1,27 @@
 #!/usr/bin/python3
-"""Read explicitly selected native sources or an optional Magpie export and return one Token Atlas schema-2 payload."""
+"""Read explicitly selected local tools into one Token Atlas schema-2 payload."""
 from array import array
-import base64, csv, gzip, json, io, os, re, subprocess, sys, tempfile
+import argparse, base64, gzip, hmac, io, json, os, re, signal, sys, time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 from functools import lru_cache
-from operator import itemgetter
-import argparse, signal, time, hmac
 from pathlib import Path
-from struct import pack
-from threading import Event, Thread
+from threading import Thread
 
 # Python -I deliberately omits the script directory. Only import readers
 # from this trusted installation, never from a project or working directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_cache import index
+import orca_bots
 
-READERS = ('devin', 'codex', 'agy', 'claude', 'pi')
+AGENTS = {'devin': 'Devin', 'codex': 'Codex', 'agy': 'Antigravity CLI', 'claude': 'Claude Code', 'pi': 'Pi'}
+READERS = tuple(AGENTS)
 HOME = Path.home()
-APP = Path('/Applications/magpie.app/Contents/MacOS/magpie')
 PROFILE = Path(os.environ.get('ORCA_USER_DATA_PATH') or HOME / 'Library/Application Support/orca')
-ORCA = PROFILE / 'managed-data-accounts/devin'
 ZONE = timezone(timedelta(hours=8))
 UNPRICED = 0xffffffff
 MICRO_USD = Decimal('0.000001')
 USD_NUMBER = re.compile(r'\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
-AGENTS = {'devin':'Devin','agy':'Antigravity CLI','codex':'Codex','antigravity':'Antigravity',
-          'claude':'Claude Code','t3code':'T3 Code','pi':'Pi','opencode':'OpenCode','gemini':'Gemini CLI',
-          'grok':'Grok','droid':'Droid','cursor':'Cursor','hermes':'Hermes Agent'}
 NAMES = {'swe-2-1':'SWE-2.1','swe-2-flash':'SWE-2 Flash','swe-2':'SWE-2','compactor':'Compactor',
          'claude-opus-5-5':'Claude Opus 5.5','claude-fable-5-2':'Claude Fable 5.2','codex-auto-review':'Codex Auto Review'}
 
@@ -50,7 +44,7 @@ def readable_model(s):
     return s or '未知模型'
 
 def safe(s):
-    # Keep potentially large CSV fields out of the short-lived label cache.
+    # Keep potentially large fields out of the short-lived label cache.
     if not s or len(s) > 75:
         return ''
     return safe_label(s)
@@ -66,7 +60,7 @@ def cost_micros(raw):
     value = (raw or '').strip()
     if not value or not USD_NUMBER.fullmatch(value):
         return UNPRICED
-    # Ordinary fixed-point exports can be converted exactly without Decimal.
+    # Ordinary fixed-point prices can be converted exactly without Decimal.
     # Keep the Decimal path for exponents, leading signs and unusual formats.
     whole, point, part = value.partition('.')
     if point and 1 <= len(whole) <= 4 and whole.isdigit() and part.isdigit():
@@ -81,7 +75,7 @@ def cost_micros(raw):
         return UNPRICED
     return micros if 0 <= micros < UNPRICED else UNPRICED
 
-# Only these errors may appear on stderr. Never forward raw CLI output, account names or paths.
+# Only these errors may appear on stderr. Never forward account names, raw records or paths.
 class ScanError(Exception):
     pass
 
@@ -92,79 +86,23 @@ class ScanArguments(argparse.ArgumentParser):
 
 
 PARENT = os.getppid()
-TIMEOUT = 150
-# Only the fixed calendar presets are supported by the worker. Magpie --days
-# uses a rolling window, so the collector trims the extra partial day below.
-WINDOWS = {1: ('today',), 30: ('30d',), 365: ('--days', '365')}
+WINDOWS = (1, 30, 365)
 MAX_RAW = 96 * 1024 * 1024
 MAX_HEADER = 32 * 1024 * 1024
 MAX_COMPRESSED = 64 * 1024 * 1024
-TOO_LARGE = '用量记录超出单次快照容量，请切换为单一数据来源或缩短查询范围。'
-FIELDS = ('time', 'agent', 'served_model', 'model', 'requested_model', 'input_tokens',
-          'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'ttft_ms',
-          'duration_ms', 'source', 'status', 'error', 'rejected', 'session', 'effort')
+TOO_LARGE = '用量记录超出单次快照容量，请减少所选工具或缩短查询范围。'
 
 
 def cancelled(*args):
     raise ScanError('采集已取消。')
 
 
-def csv_rows(stream):
-    reader = csv.reader(stream, strict=True)
-    header = next(reader, [])
-    col = {field: i for i, field in enumerate(header)}
-    if not set(FIELDS) <= col.keys() or len(header) != len(col):
-        raise ScanError('Magpie 导出字段不完整，请检查版本。')
-    fields = FIELDS + (('cost_usd',) if 'cost_usd' in col else ())
-    select = itemgetter(*(col[name] for name in fields))
-    has_cost = 'cost_usd' in col
-    for row in reader:
-        if not row:
-            continue
-        if len(row) != len(header):
-            raise ScanError('Magpie 用量记录不完整，已取消更新。')
-        yield select(row) if has_cost else select(row) + ('',)
-
-
-def read_calls(env, days):
-    if os.getppid() != PARENT:
-        cancelled()
-    cmd = [str(APP), 'usage', '--csv', *WINDOWS[days]]
-    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, env=env) as proc:
-        done = Event()
-        deadline = time.monotonic() + (2 * TIMEOUT if days == 365 else TIMEOUT)
-
-        def monitor():
-            # Orca can unload/kill the worker without letting it run any cleanup.
-            while not done.wait(0.75):
-                if os.getppid() != PARENT or time.monotonic() >= deadline:
-                    proc.kill()
-                    break
-
-        try:
-            Thread(target=monitor, daemon=True).start()
-            csv.field_size_limit(4 * 1024 * 1024)
-            with io.TextIOWrapper(proc.stdout, encoding='utf-8-sig', newline='') as stream:
-                yield from csv_rows(stream)
-            if proc.wait():
-                if time.monotonic() >= deadline:
-                    raise ScanError('Magpie 导出超时，请稍后重试。')
-                raise ScanError('Magpie 导出未完成，请稍后重试。')
-        finally:
-            done.set()
-            if proc.poll() is None:
-                proc.kill()
-
-
-def orca_databases(warn, include_default, native=False):
-    # Do not enable or bypass the user's Magpie session permissions.
-    if not ORCA.is_dir():
-        if not include_default:
-            warn('未发现 Orca 托管的 Devin 来源。')
+def orca_databases(warn):
+    # Invoked only after explicit consent to read Devin sessions.
+    root = PROFILE / 'managed-data-accounts/devin'
+    if not root.is_dir():
         return []
-
-    index = ORCA / 'accounts.json'
+    index = root / 'accounts.json'
     if index.is_file():
         # Restrict discovery to the accounts still registered by Orca.
         accounts = json.loads(index.read_text(encoding='utf-8'))['accounts']
@@ -172,31 +110,16 @@ def orca_databases(warn, include_default, native=False):
         if any(not isinstance(n, str) or not n or n in ('.', '..') or '/' in n for n in names):
             raise ScanError('无法核实 Orca 账号目录。')
     else:
-        names = sorted(p.parent.name for p in ORCA.glob('*/data'))
-    if not names:
-        if not include_default:
-            warn('未发现 Orca 托管的 Devin 来源。')
-        return []
-    if not native:
-        settings = HOME / '.config/magpie/settings.json'
-        reads = (json.loads(settings.read_text(encoding='utf-8')).get('sessionReads') or {}
-                 if settings.is_file() else {})
-        if not (reads.get('all') is True or (reads.get('agents') or {}).get('devin') is True):
-            warn('Magpie 未授权读取 Devin 会话，未采集 Orca 托管来源。')
-            return []
-    default = HOME / '.local/share/devin/cli/sessions.db'
+        names = sorted(p.parent.name for p in root.glob('*/data'))
     seen, dbs = set(), []
-    if not native and include_default and default.is_file():
-        s = default.stat()
-        seen.add((s.st_dev, s.st_ino))
     for ident in names:
-        path = ORCA / ident / 'data'
+        path = root / ident / 'data'
         db = path / 'devin/cli/sessions.db'
-        if native and (path.is_symlink() or ORCA.resolve() not in path.resolve().parents):
+        if path.is_symlink() or root.resolve() not in path.resolve().parents:
             warn('已跳过不在托管目录内的 Devin 来源。')
             continue
         try:
-            target = db.parent if native and (db.parent/'sessions').is_dir() else db
+            target = db.parent if (db.parent/'sessions').is_dir() else db
             stat = target.stat()
         except FileNotFoundError:
             warn('部分 Orca 账号尚无 Devin 会话库。')
@@ -210,19 +133,7 @@ def orca_databases(warn, include_default, native=False):
         if any(existing == label for _, existing in dbs):
             label += f' ({len(dbs)+1})'
         dbs.append((path, label))
-    if not dbs and not include_default:
-        warn('没有可单独读取的 Orca 托管来源。')
     return dbs
-
-
-FRACTION = re.compile(r'\.\d+(?=Z|[+-])')
-
-def stamp(text):
-    value = FRACTION.sub('', text) if '.' in text else text
-    dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if dt.tzinfo is None:
-        raise ScanError('用量记录缺少时区。')
-    return int(dt.timestamp())
 
 
 def encode(head, columns):
@@ -275,17 +186,11 @@ def native_calls(selected, dbs, begin, at, cached):
             raise ScanError(AGENTS[agent]+' 读取失败，请检查会话权限或稍后重试。') from None
 
 
-def scan(days=30, magpie=True, orca=True, native=None, force=False):
+def scan(days=30, *, native=None, force=False):
     if days not in WINDOWS:
         raise ScanError('不支持的采集参数。')
-    if native is not None:
-        if not native or not set(native) <= set(READERS):
-            raise ScanError('请选择要读取的本地来源。')
-        magpie = orca = False
-    elif not orca and not magpie:
-        raise ScanError('请至少开启一个用量来源。')
-    elif not APP.is_file() or not os.access(APP, os.X_OK):
-        raise ScanError('兼容模式需要 Magpie。可在插件设置中选择本地直读。')
+    if not native or any(agent not in AGENTS for agent in native):
+        raise ScanError('请选择要读取的本地来源。')
     salt = os.environ.get('ATLAS_SESSION_SALT')
     if salt is not None and not re.fullmatch('[a-fA-F0-9]{64}', salt):
         raise ScanError('匿名会话密钥无效。')
@@ -297,38 +202,16 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
     # Fixed-width columns take 40 bytes per request instead of retaining a
     # tuple and up to ten boxed Python integers for every request.
     columns = [array('I') for _ in range(10)]
-    spec, dims, ids, shadows = {}, [], {}, set()
+    spec, dims, ids = {}, [], {}
 
     def warn(message):
         if message not in warnings:
             warnings.append(message)
 
-    def collect(env, managed=''):
-        for record in read_calls(env, days):
-            (t, agent, served, model, req, inp, out, cr, cw, first, duration, route,
-             status, error, rejected, sid, effort, cost) = record
-            if rejected == 'true' or (managed and (agent != 'devin' or route != 'log')):
-                continue
-            ts = stamp(t)
-            if not begin <= ts <= at:
-                continue
-            metrics = (int(inp or 0), int(out or 0), int(cr or 0), int(cw or 0),
-                       max(0, int(first or 0)), max(0, int(duration or 0)))
-            name = readable_model(safe(served) or safe(model) or safe(req))
-            tool = AGENTS.get(agent.lower()) or safe(agent) or '未知来源'
-            local = agent == 'devin' and route == 'log'
-            if local and sid and magpie and (managed or shadows):
-                key = pack('<5I', ts, *metrics[:4]) + sid.encode() + b'\0' + name.encode()
-                if managed:
-                    shadows.add(key)
-                elif key in shadows:
-                    continue
-            src = managed or ('Devin Local' if local else tool)
-            code = '取消' if status == '499' else '失败' if error == 'true' else '正常'
-            path = '本地会话' if route == 'log' else 'Magpie 网关'
-            add(ts, src, tool, name, metrics, effort, code, path, sid, cost)
-
-    def add(ts, src, tool, name, metrics, effort, code, path, sid, cost, bot=None):
+    def add(row, bot):
+        tool = AGENTS[row.agent]
+        src = row.source or tool
+        metrics = row[3:9]
         if min(metrics) < 0 or max(metrics) > 0xffffffff:
             raise ScanError('用量数值超出可记录范围。')
         if src not in source_ids:
@@ -337,7 +220,7 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
             source_ids[src] = len(sources)
             sources.append(src)
             agents.append(tool)
-        slot = (source_ids[src], name, safe(effort), code, path)
+        slot = (source_ids[src], readable_model(safe(row.model)), safe(row.effort), row.status, '本地会话')
         if bot:
             slot += (bot,)
         if slot not in spec:
@@ -345,72 +228,42 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
                 raise ScanError(TOO_LARGE)
             spec[slot] = len(dims)
             dims.append(slot)
-        sess = ids.setdefault((src, sid), len(ids)+1) if sid else 0
+        sess = ids.setdefault((src, row.session), len(ids)+1) if row.session else 0
         # Each keyed session also needs 24 hex digits and JSON delimiters.
         key_bytes = 27 * len(ids) if salt else 0
         if key_bytes > MAX_HEADER or (len(columns[0]) + 1) * 40 + key_bytes > MAX_RAW:
             raise ScanError(TOO_LARGE)
-        for column, value in zip(columns, (ts, spec[slot], *metrics, sess, cost_micros(cost))):
+        for column, value in zip(columns, (row.ts, spec[slot], *metrics, sess, cost_micros(row.cost))):
             column.append(value)
 
     try:
-        if native:
-            dbs = orca_databases(warn, True, native=True) if 'devin' in native else []
-        else:
-            dbs = orca_databases(warn, magpie) if orca else []
+        dbs = orca_databases(warn) if 'devin' in native else []
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise ScanError('无法读取 Orca 账号清单或会话设置。') from None
-    if not native and not magpie and not dbs:
-        raise ScanError(warnings[0] if warnings else '未找到可读取的 Orca 托管来源。')
-    env = dict(MAGPIE_NO_ACCOUNTS='1', PATH='/usr/bin:/bin:/usr/sbin:/sbin',
-               TZ='Asia/Shanghai', LANG='en_US.UTF-8')
-    for p, label in ([] if native else dbs):
-        # Each independent export sees only one managed data directory, in a temporary home.
-        # Any failed export fails the scan rather than replacing a complete report with a partial.
-        with tempfile.TemporaryDirectory(prefix='atlas-') as tmp:
-            cfg = Path(tmp)/'.config/magpie'
-            cfg.mkdir(parents=True)
-            (cfg/'settings.json').write_text('{"sessionReads":{"asked":true,"agents":{"devin":true}}}')
-            collect(dict(env, HOME=tmp, TMPDIR=tmp, XDG_DATA_HOME=str(p)), label)
-    count = len(sources)
-    if magpie:
-        collect(dict(env, HOME=str(HOME), TMPDIR=tempfile.gettempdir()))
-    scan_state, bot_version = {}, ''
-    if native:
-        import orca_bots
-        managed = {label for _,label in dbs}
-        with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
-            midnight = at - (at + 28800) % 86400
-            bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
-            if bots:
-                scan_state['bots'] = bots
-            for r in native_calls(native, dbs, begin, at, cached):
-                if not begin <= r.ts <= at:
-                    continue
-                name = readable_model(safe(r.model))
-                tool = AGENTS[r.agent]
-                add(r.ts, r.source or tool, tool, name, r[3:9], r.effort, r.status,
-                    '本地会话', r.session, r.cost, bot_links.get((r.agent, r.session)))
-            if cached.incomplete:
-                scan_state['incomplete'] = True
-        # Managed sources must form the prefix expected by mergeToday.
-        order = sorted(range(len(sources)), key=lambda i: sources[i] not in managed)
-        remap = {old:new for new,old in enumerate(order)}
-        sources, agents = [sources[i] for i in order], [agents[i] for i in order]
-        dims = [(remap[i],*rest) for i,*rest in dims]
-        count = len(managed.intersection(sources))
-    shadows.clear()
+        raise ScanError('无法读取 Orca 账号清单。') from None
+    scan_state = {}
+    managed = {label for _,label in dbs}
+    with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
+        midnight = at - (at + 28800) % 86400
+        bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
+        if bots:
+            scan_state['bots'] = bots
+        for r in native_calls(native, dbs, begin, at, cached):
+            if begin <= r.ts <= at:
+                add(r, bot_links.get((r.agent, r.session)))
+        if cached.incomplete:
+            scan_state['incomplete'] = True
+    # Managed sources must form the prefix expected by mergeToday.
+    order = sorted(range(len(sources)), key=lambda i: sources[i] not in managed)
+    remap = {old:new for new,old in enumerate(order)}
+    sources, agents = [sources[i] for i in order], [agents[i] for i in order]
+    dims = [(remap[i],*rest) for i,*rest in dims]
+    count = len(managed.intersection(sources))
     if not columns[0] and days != 1:
-        if native:
-            raise ScanError(warnings[0] if warnings else f'近 {days} 天暂无调用。请核对已选来源或查询近一年。')
-        raise ScanError(warnings[0] if warnings else f'近 {days} 天暂无调用。请在 Magpie 检查用量记录和会话读取权限。')
+        raise ScanError(warnings[0] if warnings else f'近 {days} 天暂无调用。请核对已选来源或查询近一年。')
     if datetime.now(ZONE).date() != now.date():
         raise ScanError('读取过程中跨过午夜，请重新刷新。')
     head = dict(schema=2, at=at, begin=begin, sources=sources, agents=agents, dims=dims,
-                n=len(columns[0]), orca=count, warnings=warnings)
-    if native:
-        head['native'] = list(native)
-        head.update(scan_state)
+                n=len(columns[0]), orca=count, warnings=warnings, native=list(native), **scan_state)
     if salt:
         # S remains a local dictionary index. A keyed digest lets the worker merge
         # sessions across midnight without persisting account names or raw IDs.
@@ -432,26 +285,22 @@ def main():
     signal.signal(signal.SIGHUP, cancelled)
     # Explicit choices only. Invalid input is never echoed back to Orca.
     parser = ScanArguments(add_help=False, allow_abbrev=False)
-    parser.add_argument('--no-orca', action='store_true')
-    parser.add_argument('--no-magpie', action='store_true')
     parser.add_argument('--days', choices=tuple(map(str, WINDOWS)), default='30')
     parser.add_argument('--native', choices=READERS, nargs='+')
     parser.add_argument('--force', action='store_true')
-    parser.add_argument('--legacy', action='store_true')
     args = parser.parse_args()
-    if not args.native and not (args.legacy or args.no_orca or args.no_magpie):
+    if not args.native:
         raise ScanError('请选择要读取的本地来源。')
-    if args.native and (args.legacy or args.no_magpie or args.no_orca):
-        raise ScanError('采集模式冲突。')
-    if args.native:
-        def watch_parent():
-            while True:
-                time.sleep(1)
-                if os.getppid() != PARENT:
-                    os.kill(os.getpid(), signal.SIGTERM)
-                    return
-        Thread(target=watch_parent, daemon=True).start()
-    payload = scan(int(args.days), not args.no_magpie, not args.no_orca, args.native, args.force)
+
+    def watch_parent():
+        while True:
+            time.sleep(1)
+            if os.getppid() != PARENT:
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
+
+    Thread(target=watch_parent, daemon=True).start()
+    payload = scan(int(args.days), native=args.native, force=args.force)
     sys.stdout.buffer.write(payload)
     sys.stdout.buffer.flush()
 

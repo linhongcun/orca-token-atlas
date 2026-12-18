@@ -3,7 +3,7 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "本地读取 Devin、Codex、Antigravity CLI、Claude Code 和 Pi 的 Token 与预估费用，可按 Orca Bot、模型和来源查询近一年用量，支持托管账号。需要 macOS 和系统 Python 3。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
@@ -44,11 +44,6 @@
         "key": "interval", "type": "integer", "title": "自动刷新", "default": 5,
         "enum": [0,5,10,15,30,60], "enumLabels": ["仅手动","每 5 分钟","每 10 分钟","每 15 分钟","每 30 分钟","每小时"],
         "description": "默认读取近 30 天。点选近一年可扩展至 365 天。日常只更新今天，按住 Shift 点击刷新可重新核对历史。"
-      },
-      {
-        "key": "source", "type": "string", "title": "数据来源", "default":"native",
-        "enum": ["native","all","magpie","orca"], "enumLabels": ["本地直读 · 无需 Magpie","兼容 · Magpie 和 Orca 托管的 Devin","兼容 · 仅 Magpie 默认来源","兼容 · Magpie 读取托管 Devin"],
-        "description": "本地直读时，在看板或侧栏选择允许读取的工具。兼容模式沿用旧版快照，刷新需要安装 Magpie。各模式分开统计。"
       },
       {
         "key":"bar","type":"string","title":"今日状态栏","default":"both",

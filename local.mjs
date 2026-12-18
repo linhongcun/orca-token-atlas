@@ -28,12 +28,11 @@ const scopeKey=pluginKey==='local.token-atlas'?profile:JSON.stringify([profile,p
 const hash=createHash('sha256').update(scopeKey).digest('hex').slice(0,16);
 const dir=join(homedir(),'Library','Application Support','Token Atlas','Orca',hash);
 const tag='Token Atlas · Live Dashboard v1\n';
-const sources=new Set(['all','orca','magpie']);
 
 export function localFiles(root=dir){
   const salt=randomBytes(32).toString('hex');
   const cache=scope=>{
-    if(!sources.has(scope)&&!nativeReaders(scope))throw Error('source');
+    if(!nativeReaders(scope))throw Error('source');
     return join(root,'usage-'+scope+'.gz');
   };
   return {
@@ -54,16 +53,11 @@ export function localFiles(root=dir){
     },
     async scan(scope,days,signal,force=false){
       const native=nativeReaders(scope);
-      if((!native&&!sources.has(scope))||![1,30,365].includes(days))throw Error('invalid');
+      if(!native||![1,30,365].includes(days))throw Error('invalid');
       if(process.platform!=='darwin')throw Object.assign(new Error('platform'),{publicMessage:'此版本仅支持 macOS。'});
       if(!isAbsolute(profile))throw Object.assign(new Error('profile'),{publicMessage:'无法定位 Orca 数据目录。'});
-      const args=['-I','-B',reader,'--days',String(days)];
-      if(native) {
-        args.push('--native',...native);
-        if(force)args.push('--force');
-      } else args.push('--legacy');
-      if(scope==='orca')args.push('--no-magpie');
-      if(scope==='magpie')args.push('--no-orca');
+      const args=['-I','-B',reader,'--days',String(days),'--native',...native];
+      if(force)args.push('--force');
       try{
         const {stdout}=await run('/usr/bin/python3',args,{signal,timeout:days===365?600000:240000,maxBuffer:88*1024*1024,
           encoding:'utf8',env:{...env,ATLAS_SESSION_SALT:salt,ORCA_USER_DATA_PATH:profile,

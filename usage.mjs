@@ -33,7 +33,7 @@ function encode({header,columns}){
   const meta=Buffer.from(JSON.stringify(safe)+'\n');
   const size=((meta.length+3)&~3)+header.n*40;
   if(size>limit||meta.length-1>32*1024*1024)throw Object.assign(new Error('size'),
-    {publicMessage:'用量记录超出快照容量，请切换为单一数据来源。'});
+    {publicMessage:'用量记录超出快照容量，请在「本地来源」中减少勾选的工具。'});
   const buffer=Buffer.alloc(size);
   meta.copy(buffer);
   let offset=(meta.length+3)&~3;

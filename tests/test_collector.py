@@ -1,15 +1,20 @@
-"""Synthetic, offline collector checks. No Magpie or Orca process is used."""
+"""Synthetic, offline collector checks. No external app or real profile is used."""
 from array import array
-import base64, csv, gzip, hmac, io, json, os, runpy, subprocess, sys, time, unittest
+import base64, gzip, hmac, io, json, os, subprocess, sys, time, unittest
 from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 WORK = Path(__file__).resolve().parent
 SCRIPT = WORK.parent / 'collect.py'
 UNKNOWN = 0xffffffff
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(SCRIPT.parent))
+import collect
+from records import Call
 
 
 def parse(payload):
@@ -28,277 +33,230 @@ class Collector(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
-        self.g = runpy.run_path(str(SCRIPT))['scan'].__globals__
-        self.g.update(HOME=self.tmp, APP=Path(sys.executable), ORCA=self.tmp/'orca')
-        self.stamp = datetime.now(self.g['ZONE']).replace(microsecond=0).isoformat()
-        self.scan = self.g['scan']
-        self.error = self.g['ScanError']
-        env = patch.dict('os.environ', {'ATLAS_SESSION_SALT': 'ab'*32}, clear=True)
-        env.start()
-        self.addCleanup(env.stop)
-        self.quiet = redirect_stdout(io.StringIO())
-        self.stdout = self.quiet.__enter__()
-        self.addCleanup(self.quiet.__exit__, None, None, None)
+        self.tmp = Path(tmp.name).resolve()
+        self.profile = self.tmp/'orca'
+        self.managed = self.profile/'managed-data-accounts/devin'
+        self.stamp = int(datetime.now(collect.ZONE).timestamp())
+        self.env = dict(HOME=str(self.tmp), ORCA_USER_DATA_PATH=str(self.profile), ATLAS_SESSION_SALT='ab'*32)
+        for item in (patch.dict(os.environ, self.env, clear=True),
+                     patch.multiple(collect, HOME=self.tmp, PROFILE=self.profile)):
+            item.start()
+            self.addCleanup(item.stop)
+        quiet = redirect_stdout(io.StringIO())
+        self.stdout = quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
     def tearDown(self):
         self.assertEqual('', self.stdout.getvalue())
 
-    def row(self, cost='0', sid='private', agent='codex'):
-        return [self.stamp, agent, '', 'Dummy-1', '', '30', '2', '100', '7', '123',
-                '789', 'log', '0', 'false', 'false', sid, 'high', cost]
+    def row(self, cost='0', **updates):
+        return Call(self.stamp, 'codex', 'Dummy-1', 30, 2, 100, 7, 123, 789,
+                    session='private', effort='high', cost=cost)._replace(**updates)
 
-    def csv(self, header, rows, rc=0, days=1):
-        text = io.StringIO()
-        csv.writer(text).writerows([header, *rows])
-        proc = MagicMock()
-        proc.__enter__.return_value = proc
-        proc.stdout = io.BytesIO(text.getvalue().encode('utf-8-sig'))
-        proc.wait.return_value = rc
-        proc.poll.return_value = rc
-        with patch.object(self.g['subprocess'], 'Popen', return_value=proc) as start:
-            result = parse(self.scan(days, orca=False))
-            window = {1: ['today'], 30: ['30d'], 365: ['--days', '365']}[days]
-            self.assertEqual(['usage', '--csv', *window], start.call_args[0][0][1:])
-            self.assertNotIn('ATLAS_SESSION_SALT', start.call_args[1]['env'])
-            self.assertEqual('1', start.call_args[1]['env']['MAGPIE_NO_ACCOUNTS'])
-            return result
+    def scan(self, rows, days=30, readers=('codex',)):
+        with patch.object(collect, 'native_calls', return_value=rows):
+            return parse(collect.scan(days, native=readers))
 
     def test_year_uses_365_beijing_calendar_days_and_stable_time_order(self):
         class Clock(datetime):
             @classmethod
             def now(cls, tz):
                 return cls(2025, 2, 27, 9, 20, tzinfo=tz)
-        self.g['datetime'] = Clock
         rows = []
         for i, stamp in enumerate([
-            '2024-02-28T15:59:59.999Z',  # before the first midnight
-            '2024-02-28T16:00:00Z',      # 2024-02-29 00:00 Beijing
-            '2025-02-27T01:20:00Z',      # scan time
+            '2024-02-28T15:59:59.999+00:00',  # before the first midnight
+            '2024-02-28T16:00:00+00:00',      # 2024-02-29 00:00 Beijing
+            '2025-02-27T01:20:00+00:00',      # scan time
             '2024-12-31T23:59:59+08:00',
-            '2025-02-27T09:20:01+08:00', # after scan time
-            '2024-02-29T00:00:00+08:00', # same second as index 1
+            '2025-02-27T09:20:01+08:00',      # after scan time
+            '2024-02-29T00:00:00+08:00',      # same second as index 1
         ]):
-            row = self.row(f'0.00000{i}')
-            row[0] = stamp
-            row[5] = str(50 + i)
-            rows.append(row)
-        fields = [*self.g['FIELDS'], 'cost_usd']
-        h, cols = self.csv(fields, rows, days=365)
+            ts = int(datetime.fromisoformat(stamp).timestamp())
+            rows.append(self.row(f'0.00000{i}', ts=ts, input=50+i))
+        with patch.object(collect, 'datetime', Clock):
+            h, cols = self.scan(rows, days=365)
+            self.assertEqual(self.scan(rows, days=30)[1][9], [2])
         self.assertEqual(h['begin'], int(datetime.fromisoformat('2024-02-29T00:00:00+08:00').timestamp()))
         self.assertEqual((h['at'] - h['begin']) // 86400, 364)
         self.assertEqual(h['n'], 4)
         self.assertEqual(cols[0], sorted(cols[0], reverse=True))
         self.assertEqual(cols[2], [52, 53, 51, 55])
         self.assertEqual(cols[9], [2, 3, 1, 5])
-        self.assertEqual(self.csv(fields, rows, days=30)[1][9], [2])
 
-    def test_year_all_sources_and_deduplication(self):
-        self.g['orca_databases'] = lambda warn, default: [(self.tmp / 'one', 'Orca · 1')]
-        calls = []
-        def read(env, days):
-            managed = 'XDG_DATA_HOME' in env
-            calls.append((managed, days))
-            yield self.row('0.01', agent='devin')
-            if not managed:
-                other = self.row('0.02', agent='devin')
-                other[5] = '31'
-                yield other
-                yield self.row('0.03')
-        self.g['read_calls'] = read
-        h, cols = parse(self.scan(365))
-        self.assertEqual(calls, [(True, 365), (False, 365)])
-        self.assertEqual(h['sources'], ['Orca · 1', 'Devin Local', 'Codex'])
-        self.assertEqual(cols[9], [10000, 20000, 30000])
+    def test_year_managed_and_local_devin_deduplication(self):
+        def store(root, requests):
+            folder = root/'devin/cli/sessions/private'
+            folder.mkdir(parents=True)
+            with (folder/'log.jsonl').open('w') as stream:
+                for request, count in requests:
+                    meta = dict(request_id=request, generation_model='swe-2-1-max',
+                                created_at=datetime.fromtimestamp(self.stamp, collect.ZONE).isoformat(),
+                                metrics=dict(input_tokens=count, output_tokens=2))
+                    msg = dict(role='assistant', metadata=meta)
+                    print(json.dumps(dict(kind='node', node=dict(message=msg))), file=stream)
+        store(self.managed/'one/data', [('shared', 30)])
+        store(self.tmp/'.local/share', [('shared', 30), ('local', 31)])
+        h, cols = parse(collect.scan(365, native=['devin']))
+        self.assertEqual(h['sources'], ['Orca · 1', 'Devin Local'])
+        self.assertEqual(h['orca'], 1)
+        self.assertEqual(cols[2], [30, 31])
+        self.assertEqual(h['dims'][0][1:], ['SWE-2.1', 'max', '正常', '本地会话'])
         self.assertNotIn('private', json.dumps(h))
         self.assertNotIn(str(self.tmp), json.dumps(h))
 
     def test_year_overflow_has_no_partial_result(self):
-        self.g['read_calls'] = lambda env, days: [self.row()]
         # Check both early limits and the exact final size including JSON.
         for key, size in [('MAX_RAW', 40), ('MAX_RAW', 80), ('MAX_HEADER', 20),
                           ('MAX_HEADER', 70), ('MAX_COMPRESSED', 1)]:
-            with self.subTest(key=key, size=size), patch.dict(self.g, {key: size}):
-                with self.assertRaisesRegex(self.error, '快照容量'):
-                    self.scan(365, orca=False)
-        self.g['read_calls'] = lambda env, days: []
-        with self.assertRaisesRegex(self.error, '365 天暂无调用'):
-            self.scan(365, orca=False)
-        with self.assertRaisesRegex(self.error, '不支持'):
-            self.scan(366, orca=False)
+            with self.subTest(key=key, size=size), patch.object(collect, key, size):
+                with self.assertRaisesRegex(collect.ScanError, '快照容量'):
+                    self.scan([self.row()], 365)
+        with self.assertRaisesRegex(collect.ScanError, '365 天暂无调用'):
+            self.scan([], 365)
+        with self.assertRaisesRegex(collect.ScanError, '不支持'):
+            self.scan([], 366)
 
     def test_contract(self):
         calls = [self.row(c) for c in ('0', '', '0.0123455', '-0.1', 'nan', '4e-4', '4294.967295')]
-        fields = list(self.g['FIELDS'])
-        h, columns = self.csv(fields + ['cost_usd'], calls)
-        legacy, old = self.csv(fields, [r[:-1] for r in calls])
-        self.assertEqual((h['schema'], h['n'], legacy['n']), (2, len(calls), len(calls)))
-        self.assertEqual(columns[:9], old[:9])
+        h, columns = self.scan(calls)
+        self.assertEqual((h['schema'], h['n'], h['native']), (2, len(calls), ['codex']))
         self.assertEqual([col[0] for col in columns[1:9]], [0,30,2,100,7,123,789,1])
         self.assertEqual(columns[9], [0,UNKNOWN,12346,UNKNOWN,UNKNOWN,400,UNKNOWN])
-        self.assertEqual(old[9], [UNKNOWN]*len(calls))
         self.assertNotIn('private', json.dumps(h))
         self.assertNotIn('ab'*32, json.dumps(h))
         self.assertEqual(h['sessionKeys'], ['', hmac.digest(bytes.fromhex('ab'*32),
                             b'["Codex","private"]', 'sha256')[:12].hex()])
-        _, reordered = self.csv(['cost_usd'] + fields, [[r[-1], *r[:-1]] for r in calls])
-        self.assertEqual(reordered, columns)
         self.assertEqual(h['begin'] % 86400, 16*3600)
 
     def test_sources(self):
-        self.g['orca_databases'] = lambda warn, default: [(self.tmp/'a','Orca · 000001'), (self.tmp/'b','Orca · 000002')]
-        def read(env, days):
-            if 'XDG_DATA_HOME' in env:
-                yield self.row('0.1234565', agent='devin')
-                yield self.row('50')
-            else:
-                yield self.row('0.999', agent='devin')
-                yield self.row('0', sid='other', agent='devin')
-                yield self.row('', sid='')
-                denied = self.row('86')
-                denied[14] = 'true'
-                yield denied
-        self.g['read_calls'] = read
-        h, cols = parse(self.scan())
+        accounts = [(self.tmp/'a','Orca · 000001'), (self.tmp/'b','Orca · 000002')]
+        calls = [self.row('0', agent='devin', source='Devin Local'), self.row('', session='')]
+        calls.extend(self.row('0.1234565', agent='devin', source=name) for _, name in accounts)
+        with patch.object(collect, 'orca_databases', return_value=accounts):
+            h, cols = self.scan(calls, readers=['devin', 'codex'])
+            self.assertEqual(h['sessionKeys'], self.scan(calls, 1, ['devin','codex'])[0]['sessionKeys'])
         self.assertEqual(h['n'], 4)
-        self.assertEqual(cols[9], [123457,123457,0,UNKNOWN])
+        self.assertEqual(h['sources'], ['Orca · 000001', 'Orca · 000002', 'Devin Local', 'Codex'])
+        self.assertEqual([d[0] for d in h['dims']], [2,3,0,1])
+        self.assertEqual(cols[9], [0,UNKNOWN,123457,123457])
         self.assertEqual(sum(sum(col) for col in cols[2:6]), 4*139)
-        self.assertEqual(cols[8], [1,2,3,0])
+        self.assertEqual(cols[8], [1,0,2,3])
         self.assertEqual(len(set(h['sessionKeys'])), 4)
-        self.assertEqual(h['sessionKeys'], parse(self.scan(1))[0]['sessionKeys'])
-        self.assertEqual(parse(self.scan(magpie=False))[0]['n'], 2)
-        self.assertEqual(parse(self.scan(orca=False))[0]['n'], 3)
 
     def test_boundaries(self):
-        self.g['read_calls'] = lambda env, days: []
-        with self.assertRaises(self.error):
-            self.scan()
-        h, cols = parse(self.scan(1))
+        with self.assertRaises(collect.ScanError):
+            self.scan([])
+        h, cols = self.scan([], 1)
         self.assertEqual((h['n'], h['sessionKeys'], cols[9]), (0, [''], []))
         self.assertEqual(h['warnings'], [])
-        with self.assertRaises(self.error):
-            self.scan(1, orca=False, magpie=False)
-        with self.assertRaises(self.error):
-            self.scan(1, magpie=False)
         os.environ.pop('ATLAS_SESSION_SALT')
-        self.assertNotIn('sessionKeys', parse(self.scan(1))[0])
+        self.assertNotIn('sessionKeys', self.scan([], 1)[0])
         os.environ['ATLAS_SESSION_SALT'] = 'bad'
-        with self.assertRaises(self.error):
-            self.scan(1)
+        with self.assertRaises(collect.ScanError):
+            self.scan([], 1)
 
-    def test_magpie_required_in_every_mode(self):
-        self.g['APP'] = self.tmp / 'missing'
-        for args in [{}, {'magpie': False}, {'orca': False}]:
-            with self.assertRaisesRegex(self.error, 'Magpie'):
-                self.scan(**args)
+    def test_only_explicit_valid_selection_may_access_profiles_or_index(self):
+        with patch.object(collect, 'orca_databases') as accounts, patch.object(collect, 'index') as index:
+            for args in [{}, {'native':[]}, {'native':['devin', 'unknown']}, {'native':['magpie']}]:
+                with self.subTest(args=args), self.assertRaisesRegex(collect.ScanError, '请选择'):
+                    collect.scan(**args)
+            accounts.assert_not_called()
+            index.assert_not_called()
 
     def test_optional_managed_accounts(self):
-        self.g['read_calls'] = lambda env, days: [self.row()]
-        index = self.g['ORCA'] / 'accounts.json'
-        index.parent.mkdir()
+        index = self.managed / 'accounts.json'
+        index.parent.mkdir(parents=True)
         index.write_text('{"accounts":[]}')
-        h, _ = parse(self.scan())
+        h, _ = self.scan([self.row()], readers=['codex','devin'])
         self.assertEqual(h['warnings'], [])
         self.assertEqual(h['sources'], ['Codex'])
-        with self.assertRaisesRegex(self.error, '未发现'):
-            self.scan(magpie=False)
         index.write_text('{"accounts":[{"id":"sample"}]}')
-        missing, _ = parse(self.scan())
-        self.assertIn('未授权', missing['warnings'][0])
-        with self.assertRaisesRegex(self.error, '未授权'):
-            self.scan(magpie=False)
+        missing, _ = self.scan([self.row()], readers=['codex','devin'])
+        self.assertIn('尚无 Devin', missing['warnings'][0])
+        index.write_text('{"accounts":null}')
+        self.assertEqual(self.scan([self.row()])[0]['warnings'], [])
+        with self.assertRaisesRegex(collect.ScanError, '无法读取 Orca 账号清单'):
+            collect.scan(native=['devin'])
 
     def test_account_key_stable_across_days_and_private(self):
-        self.g['read_calls'] = lambda env, days: [self.row(agent='devin')]
+        calls = [self.row(agent='devin', source='Orca · 1')]
         accounts = [(self.tmp / 'one', 'Orca · 1')]
-        self.g['orca_databases'] = lambda warn, default: accounts
-        h, _ = parse(self.scan())
-        self.assertNotIn(str(self.tmp), json.dumps(h))
-        self.assertEqual(h['sourceKey'], parse(self.scan(1))[0]['sourceKey'])
-        accounts[0] = (self.tmp / 'two', 'Orca · 1')
-        self.assertNotEqual(h['sourceKey'], parse(self.scan(1))[0]['sourceKey'])
+        with patch.object(collect, 'orca_databases', return_value=accounts):
+            h, _ = self.scan(calls, readers=['devin'])
+            self.assertNotIn(str(self.tmp), json.dumps(h))
+            self.assertEqual(h['sourceKey'], self.scan(calls, 1, ['devin'])[0]['sourceKey'])
+            accounts[0] = (self.tmp / 'two', 'Orca · 1')
+            self.assertNotEqual(h['sourceKey'], self.scan(calls, 1, ['devin'])[0]['sourceKey'])
 
     def test_no_partial(self):
-        fields = list(self.g['FIELDS'])
-        with self.assertRaises(self.error):
-            self.csv(fields, [self.row()[:-1]], rc=1)
-        with self.assertRaises(self.error):
-            self.csv(fields, [self.row()[:-2]])
-        self.g['orca_databases'] = lambda warn, default: [(self.tmp/'a','Orca · 000001'), (self.tmp/'b','Orca · 000002')]
-        def read(env, days):
-            if env.get('XDG_DATA_HOME', '').endswith('/b'):
-                raise self.error('error')
-            yield self.row('0.05', agent='devin')
-        self.g['read_calls'] = read
-        with self.assertRaises(self.error):
-            self.scan()
+        with self.assertRaisesRegex(collect.ScanError, '超出可记录范围'):
+            self.scan([self.row(), self.row(input=-1)])
+        with patch('reader_codex.read', return_value=[self.row()]), \
+             patch('reader_jsonl.read', side_effect=OSError('private')):
+            with self.assertRaisesRegex(collect.ScanError, '^Pi 读取失败，请检查会话权限或稍后重试。$'):
+                collect.scan(native=['codex', 'pi'])
 
-    def test_permissions(self):
-        directory = self.g['ORCA']
-        index = directory/'accounts.json'
-        cfg = self.tmp/'.config/magpie/settings.json'
-        cfg.parent.mkdir(parents=True)
-        db = directory/'a/data/devin/cli/sessions.db'
+    def test_managed_accounts_are_registered_unique_and_confined(self):
+        db = self.managed/'a/data/devin/cli/sessions.db'
         db.parent.mkdir(parents=True)
         db.touch()
-        index.write_text('{"accounts":[{"id":"a"}]}')
-        f = self.g['orca_databases']
-        disabled = '{"sessionReads":{"agents":{"devin":false}}}'
-        cfg.write_text(disabled)
+        for ident in ('b', 'removed'):
+            other = self.managed/ident/'data/devin/cli/sessions.db'
+            other.parent.mkdir(parents=True)
+            if ident == 'b':
+                os.link(db, other)
+            else:
+                other.touch()
+        (self.managed/'link').mkdir()
+        (self.managed/'link/data').symlink_to(self.tmp, target_is_directory=True)
+        index = self.managed/'accounts.json'
+        index.write_text('{"accounts":[{"id":"a"},{"id":"b"},{"id":"link"}]}')
         warnings = []
-        self.assertEqual(f(warnings.append, True), [])
-        self.assertTrue(warnings)
-        self.assertEqual(cfg.read_text(), disabled)
-        cfg.write_text('{"sessionReads":{"agents":{"devin":true}}}')
-        self.assertEqual(len(f(warnings.append, True)), 1)
-        default = self.tmp/'.local/share/devin/cli/sessions.db'
-        default.parent.mkdir(parents=True)
-        os.link(db, default)
-        self.assertEqual(len(f(warnings.append, True)), 0)
-        self.assertEqual(len(f(warnings.append, False)), 1)
+        self.assertEqual(collect.orca_databases(warnings.append), [(self.managed/'a/data', 'Orca · 1')])
+        self.assertIn('已跳过', warnings[0])
+        index.write_text('{"accounts":[{"id":"../outside"}]}')
+        with self.assertRaisesRegex(collect.ScanError, '无法核实'):
+            collect.scan(native=['devin'])
 
-    def test_cli_sanitized(self):
-        for args in [['--no-orca','--no-magpie'], ['--days','private']]:
-            res = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), *args], capture_output=True)
-            self.assertNotEqual(res.returncode, 0)
-            self.assertNotIn(b'private', res.stderr)
-            self.assertNotIn(b'Traceback', res.stderr)
-            self.assertEqual(b'', res.stdout)
+    def test_cli_rejects_legacy_flags_and_sanitizes_errors(self):
+        for args in [['--legacy'], ['--no-orca'], ['--no-magpie'], ['--native','pi','--legacy'],
+                     ['--native','private'], ['--days','private']]:
+            with self.subTest(args=args):
+                res = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), *args],
+                                     env=self.env, capture_output=True)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertEqual(res.stderr.decode().strip(), '不支持的采集参数。')
+                self.assertEqual(b'', res.stdout)
 
-    def test_cancel_terminates_blocking_export(self):
-        marker = self.tmp/'pid'
-        fake = self.tmp/'mock-export'
-        fake.write_text(
-            '#!/usr/bin/python3\nimport os,time\n'
-            f'with open({str(marker)!r},"w") as out: print(os.getpid(),file=out)\n'
-            'time.sleep(12)\n'
-        )
-        fake.chmod(0o700)
+    def test_cancel_terminates_blocking_reader(self):
+        marker = self.tmp/'started'
         launcher = """
 from pathlib import Path
-import runpy,sys
+import runpy,sys,time
 g = runpy.run_path(sys.argv[1])['main'].__globals__
-g['APP'] = Path(sys.argv[2])
-sys.argv = ['collect', '--no-orca']
+marker = Path(sys.argv[2])
+def blocked(*args):
+    marker.touch()
+    time.sleep(12)
+    return []
+g['native_calls'] = blocked
+sys.argv = ['collect', '--native', 'pi']
 try:
     g['main']()
 except g['ScanError']:
     sys.exit(1)
 """
-        with subprocess.Popen([sys.executable, '-I', '-B', '-c', launcher, str(SCRIPT), str(fake)],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        with subprocess.Popen([sys.executable, '-I', '-B', '-c', launcher, str(SCRIPT), str(marker)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env) as proc:
             try:
                 for _ in range(150):
-                    if marker.exists() and marker.stat().st_size:
+                    if marker.exists():
                         break
                     time.sleep(.03)
                 self.assertTrue(marker.exists())
-                child_pid = int(marker.read_text())
                 proc.terminate()
                 self.assertEqual(proc.communicate(timeout=3), (b'', b''))
                 self.assertEqual(proc.returncode, 1)
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(child_pid, 0)  # Existence probe, never signals another process.
             finally:
                 if proc.poll() is None:
                     proc.terminate()

@@ -276,7 +276,7 @@ function botScope(order) {
   const bots=order.filter(g=>g.id);
   if(!bots.length){
     box.removeAttribute('title');
-    box.textContent=snapshot.access?'当前快照没有 Orca Bot 信息。可刷新后再查看。':'查看 Bot 用量请切换到「本地直读」。';
+    box.textContent='当前快照没有 Orca Bot 信息。可刷新后再查看。';
     return;
   }
   const assigned={n:0,priced:0,tokens:0,usd:0};

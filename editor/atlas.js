@@ -271,7 +271,7 @@ function restrictAgent(i){
 let live=false, dataScope='', snapshotId='',rateRevision='',generation=0, syncPending=false, syncing=false, savingRate=false;
 let hostState={busy:false, interval:5, error:''};
 const ask=(name,input={})=>orca.plugin.request(name,input);
-const sourceTitle=()=>hostState.access?'本地直读 · '+hostState.access.selected.length+' 个工具':({all:'全部来源',orca:'Orca 托管 Devin',magpie:'Magpie 默认来源'})[hostState.source]||'本机';
+const sourceTitle=()=>hostState.access?'本地直读 · '+hostState.access.selected.length+' 个工具':'本地直读';
 const syncLabel=()=>hostState.interval?'每 '+hostState.interval+' 分钟更新':'仅手动更新';
 const historyOnly=()=>!!R&&Math.min(R.end,st.bucket?.[1]??Infinity)<=asTime(rangeAnchor());
 const needsYear=()=>live&&(st.preset===4?(!H||dayNum(H.at)<364||dayNum(H.at)!==rangeAnchor()):st.preset===null&&st.from<0);
@@ -897,8 +897,14 @@ function request(r){
 }
 function info(){
  const additional=H.orca?'本次另合并了 '+H.orca+' 个 Orca 托管的 Devin 会话库，按账号编号末六位区分。Devin Local 是默认目录，可能包含使用系统登录的 Orca 会话。':'';
- const source=live?'当前统计 '+sourceTitle()+'，'+syncLabel()+'。近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。日常只刷新今天，查看历史日期或按住 Shift 点击刷新时会核对已加载的整个时段。可在 Orca 设置 → 插件 → Token Atlas 调整数据来源、刷新频率和状态栏。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
- dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div><h3>如何更新？</h3><p>'+source+'</p><h3>如何查看 Bot 用量？</h3><p>在本地直读模式下，检测到 Orca Bot 后可按 Bot 筛选或对比。每次请求最多归入一个 Bot。普通会话和无法可靠归属的请求计入「未归属」，选择「仅看 Bot」可排除这部分。Agent 表示发起调用的工具。</p><h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。记录方式表示数据来自本地会话、网关或导入文件。</p><h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消，排除网关本地拒绝。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p><h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含 Bot 名称和账号标识末六位，分享前请检查。</p>')
+ const source=live?'只读取已授权工具的本地会话，'+syncLabel()+'。点击「管理本地来源」可更改授权。刷新频率和状态栏可在 Orca「设置 → 插件 → Token Atlas」中调整。</p><p>近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。平时只刷新今天。查看历史日期时点击刷新，或按住 Shift 点击刷新，可核对已加载的整个时段。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
+ const legacy=routes.includes('Magpie 网关')?'此快照含有网关记录，未计入网关在本地拒绝的请求。':'';
+ dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div>'+
+  '<h3>如何更新？</h3><p>'+source+'</p>'+
+  '<h3>如何查看 Bot 用量？</h3><p>检测到 Orca Bot 后可按 Bot 筛选或对比。每次请求最多归入一个 Bot。普通会话和无法可靠归属的请求计入「未归属」，选择「仅看 Bot」可排除这部分。Agent 表示发起调用的工具。</p>'+
+  '<h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。'+legacy+'</p>'+
+  '<h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p>'+
+  '<h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含 Bot 名称和账号标识末六位，分享前请检查。</p>')
 }
 
 document.addEventListener('input',ev=>{

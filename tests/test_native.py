@@ -115,7 +115,7 @@ class Native(unittest.TestCase):
         self.assertNotIn(b'Magpie',proc.stderr)
         self.write('.pi/agent/sessions/test/chat.jsonl',self.pi())
         with patch.dict(os.environ,self.env), patch.object(collect,'HOME',self.home), \
-             patch.object(collect,'APP',self.home/'missing'),patch.object(subprocess,'Popen',side_effect=AssertionError):
+             patch.object(collect,'PROFILE',self.profile), patch.object(subprocess,'Popen',side_effect=AssertionError):
             self.assertEqual(parse(collect.scan(native=['pi']))[0]['n'],1)
 
     def test_unavailable_index_has_stable_anonymous_keys(self):

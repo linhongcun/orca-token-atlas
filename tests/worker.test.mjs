@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {gunzipSync} from 'node:zlib'
 import {service} from '../main.mjs'
+import {nativeReaders} from '../sources.mjs'
 import {pack, unpack} from '../usage.mjs'
 
 const DAY=86400, BJ=Date.parse('2026-12-18T00:00:00+08:00')/1000, START=BJ+3600
@@ -9,23 +10,25 @@ const MISSING=0xffffffff
 const defer=()=>{let resolve,reject; const promise=new Promise((r,j)=>{resolve=r;reject=j});return {promise,resolve,reject}}
 const turn=()=>new Promise(r=>setImmediate(r))
 
-function sample(at=START,days=30,scope='all',count=1) {
+function sample(at=START,days=30,scope='native-3',count=1) {
   const d=Math.floor((at+28800)/DAY)*DAY-28800
   const rows=[]
-  const managed=scope!=='magpie'
+  const native=nativeReaders(scope)
+  const managed=native.includes('devin')
   if(managed)rows.push([at,0,count*1_000_000,100_000,500_000,300_000,11,44,1,MISSING])
-  if(scope!=='orca')rows.push([at,1,220,10,100,0,25,60,2,1234567])
+  if(native.includes('codex'))rows.push([at,1,220,10,100,0,25,60,2,1234567])
   if(days>=30)rows.push([d-1,managed?0:1,1111,2222,0,0,45,100,managed?1:2,0])
   if(days===365)rows.push([d-364*DAY,managed?0:1,7100,200,300,0,10,50,managed?1:2,500000])
-  const header={schema:2,at,begin:d-(days-1)*DAY,n:rows.length,orca:1,
+  const header={schema:2,at,begin:d-(days-1)*DAY,n:rows.length,orca:1,native,
     sources:['Orca · abc','Codex'],agents:['Devin','Codex'],warnings:[],
     sessionKeys:['','1'.repeat(24),'2'.repeat(24)],
     dims:[[0,'SWE-2.1','max','正常','本地会话'],[1,'GPT','','正常','本地会话']]}
   return {header,columns:Array.from({length:10},(_,j)=>Uint32Array.from(rows,r=>r[j]))}
 }
-function harness(t, config={}, at=START) {
+function harness(t, {grants=['devin','codex'],...config}={}, at=START) {
   const panel=new Map(), commands=new Map(), listeners=new Set()
-  const host={opts:{source:'all',...config},clock:at,scans:[],saved:new Map(),posted:[],bars:[],calls:[],logs:[],storage:new Map()}
+  const host={opts:config,clock:at,loads:[],scans:[],saved:new Map(),posted:[],bars:[],calls:[],logs:[],storage:new Map()}
+  if(grants)host.storage.set('native-readers-v2',grants)
   const add=map=>(id,fn)=>{assert(!map.has(id));map.set(id,fn);return {dispose:()=>map.delete(id)}}
   const orca={
     host:{async call(name,value){assert.equal(name,'statusBar.update');host.bars.push(structuredClone(value));return {ok:true}}},
@@ -41,6 +44,7 @@ function harness(t, config={}, at=START) {
       return host.collect?host.collect(scope,days,signal):sample(host.clock,days,scope)
     },
     async load(scope){
+      host.loads.push(scope)
       const bytes=host.saved.get(scope)
       return bytes?{bytes,data:unpack(bytes)}:null
     },
@@ -79,7 +83,7 @@ async function download(h) {
 }
 test('Starts cached, coalesces refresh, opens both views and transmits sanitized chunks',async t=>{
   const h=harness(t), pending=defer()
-  h.saved.set('all',pack(sample(START-60)))
+  h.saved.set('native-3',pack(sample(START-60)))
   h.collect=()=>pending.promise
   await h.launch()
   const prev=await h.state()
@@ -92,7 +96,7 @@ test('Starts cached, coalesces refresh, opens both views and transmits sanitized
   const cur=await h.state()
   assert(!cur.busy);assert.notEqual(cur.version,prev.version);assert.equal(cur.at,START)
   assert.equal(await h.api('part',{version:prev.version,index:0}),null)
-  assert.deepEqual(await download(h),h.saved.get('all'))
+  assert.deepEqual(await download(h),h.saved.get('native-3'))
   assert.equal((await h.summary()).total.usd,1.234567)
   assert.equal((await h.summary()).total.tokens,1900330)
   assert.equal((await h.summary('yesterday')).total.tokens,3333)
@@ -101,7 +105,7 @@ test('Starts cached, coalesces refresh, opens both views and transmits sanitized
   assert.match(h.bar().text,/\$1\.23\+/);assert.match(h.bar().tooltip,/1 次未计价/)
   assert(!h.posted.at(-1).busy);assert.equal(h.posted.at(-1).version,cur.version)
   await h.cmd('atlas.refresh');await h.settle()
-  assert.deepEqual(h.history(),[['all',30],['all',30]])
+  assert.deepEqual(h.history(),[['native-3',30],['native-3',30]])
 })
 test('A stable warning still allows a day refresh. Changes in coverage or permissions reload history',async t=>{
   const h=harness(t)
@@ -118,10 +122,10 @@ test('A stable warning still allows a day refresh. Changes in coverage or permis
   await download(h)
   key='b'.repeat(24)
   await h.tick(START+900)
-  assert.deepEqual(h.history().slice(-2),[['all',1],['all',30]])
+  assert.deepEqual(h.history().slice(-2),[['native-3',1],['native-3',30]])
   warnings=[]
   await h.tick(START+1200)
-  assert.deepEqual(h.history().slice(-2),[['all',1],['all',30]])
+  assert.deepEqual(h.history().slice(-2),[['native-3',1],['native-3',30]])
   assert.deepEqual((await h.summary()).warnings,[])
 })
 test('Automatic mode refreshes only today every five minutes, falls back on incomplete day, rolls at Beijing midnight',async t=>{
@@ -129,7 +133,7 @@ test('Automatic mode refreshes only today every five minutes, falls back on inco
   await h.tick(START+299);assert.equal(h.scans.length,1)
   h.collect=(scope,days)=>sample(h.clock,days,scope,3)
   await h.tick(START+300)
-  assert.deepEqual(h.history(),[['all',30],['all',1]])
+  assert.deepEqual(h.history(),[['native-3',30],['native-3',1]])
   assert.equal((await h.summary()).total.tokens,3900330)
   assert.equal((await h.summary('yesterday')).total.n,1)
   h.collect=(scope,days)=>{
@@ -138,7 +142,7 @@ test('Automatic mode refreshes only today every five minutes, falls back on inco
     return snap
   }
   await h.tick(START+600)
-  assert.deepEqual(h.history().slice(-2),[['all',1],['all',30]])
+  assert.deepEqual(h.history().slice(-2),[['native-3',1],['native-3',30]])
   assert.deepEqual((await h.summary()).warnings,[])
   await h.tick(BJ+DAY-10);const n=h.scans.length
   await h.tick(BJ+DAY)
@@ -158,7 +162,7 @@ test('Midnight during a running refresh rejects the previous day and recovers au
   await h.tick(BJ+DAY+10)
   if ((await h.summary()).uncovered) {
     t.diagnostic('Midnight in-flight scan waits for the configured interval even after the next 10s tick')
-    assert.equal(unpack(h.saved.get('all')).header.at,START)
+    assert.equal(unpack(h.saved.get('native-3')).header.at,START)
     await h.tick(BJ+DAY+300)
   }
   assert(!(await h.summary()).uncovered)
@@ -166,7 +170,7 @@ test('Midnight during a running refresh rejects the previous day and recovers au
 })
 test('Manual mode, hidden/tokens/cost status, interval changes and uncovered stale midnight',async t=>{
   const h=harness(t,{interval:0,bar:'off'})
-  h.saved.set('all',pack(sample()))
+  h.saved.set('native-3',pack(sample()))
   await h.launch();await h.settle()
   assert(!h.bar().visible);assert.equal(h.scans.length,0)
   await h.configure({bar:'tokens'});assert.match(h.bar().text,/Token/);assert(h.bar().visible)
@@ -174,7 +178,7 @@ test('Manual mode, hidden/tokens/cost status, interval changes and uncovered sta
   await h.tick(BJ+DAY+1)
   assert((await h.summary()).uncovered);assert.equal(h.bar().text,'今日待更新');assert(!h.scans.length)
   await h.configure({interval:10});await h.settle()
-  assert.deepEqual(h.history(),[['all',30]])
+  assert.deepEqual(h.history(),[['native-3',30]])
   await h.tick(BJ+DAY+600);assert.equal(h.scans.length,1)
   await h.tick(BJ+DAY+601);assert.equal(h.scans.length,2)
   await h.configure({interval:0});await h.tick(BJ+DAY+1601);assert.equal(h.scans.length,2)
@@ -183,16 +187,16 @@ test('Changing source cancels an in-flight scan and isolates its cache, even for
   const h=harness(t),pending=defer()
   h.collect=()=>pending.promise
   await h.launch();h.collect=null
-  await h.configure({source:'orca'});await h.settle()
-  assert(h.scans[0].signal.aborted);assert.deepEqual(h.history(),[['all',30],['orca',30]])
-  assert.equal((await h.state()).source,'orca');assert.equal((await h.summary()).total.n,1)
+  await h.api('access',{ids:['devin']});await h.settle()
+  assert(h.scans[0].signal.aborted);assert.deepEqual(h.history(),[['native-3',30],['native-1',30]])
+  assert.equal((await h.state()).source,'native-1');assert.equal((await h.summary()).total.n,1)
   assert.equal((await h.summary()).models[0].name,'SWE-2.1');assert.equal(h.bar().text.includes('未计价'),true)
   const after=await h.state()
   pending.resolve(sample());await turn()
-  assert.deepEqual(await h.state(),after);assert(!h.saved.has('all'))
-  await h.configure({source:'magpie'});await h.settle()
+  assert.deepEqual(await h.state(),after);assert(!h.saved.has('native-3'))
+  await h.api('access',{ids:['codex']});await h.settle()
   assert.equal((await h.summary()).models[0].name,'GPT')
-  assert.deepEqual([...h.saved.keys()],['orca','magpie'])
+  assert.deepEqual([...h.saved.keys()],['native-1','native-2'])
 })
 test('Manual rates persist, only price missing rows and revert; invalid/write-failed requests leave totals intact',async t=>{
   const h=harness(t)
@@ -220,7 +224,7 @@ test('Appearance follows Orca by default and persists without changing the usage
   assert.equal(before.appearance,'auto')
   assert.equal(summary.appearance,'auto')
   assert.deepEqual(await h.api('appearance',{}),{ok:true,appearance:'auto'})
-  assert.equal(h.storage.size,0)
+  assert(!h.storage.has('appearance-v1'))
   for(const mode of ['dark','light','auto']){
     assert.deepEqual(await h.api('appearance',{mode}),{ok:true,appearance:mode})
     assert.equal(h.storage.get('appearance-v1'),mode)
@@ -229,11 +233,11 @@ test('Appearance follows Orca by default and persists without changing the usage
   }
   assert.deepEqual(h.posted.slice(posts).map(m=>m.appearance),['dark','light','auto'])
   assert(h.posted.slice(posts).every(m=>m.appearanceOnly))
-  assert.deepEqual(h.history(),[['all',30]])
+  assert.deepEqual(h.history(),[['native-3',30]])
 })
 test('Appearance loads before the first view and safely defaults on unavailable or invalid preferences',async t=>{
   for(const saved of ['dark','light','auto','invalid',null]){
-    const h=harness(t,{source:'native'})
+    const h=harness(t,{grants:null})
     if(saved===null)h.orca.storage.get=async key=>{if(key==='appearance-v1')throw Error('private path')}
     else h.storage.set('appearance-v1',saved)
     const expected=['dark','light'].includes(saved)?saved:'auto'
@@ -246,7 +250,7 @@ test('Appearance loads before the first view and safely defaults on unavailable 
   }
 })
 test('Invalid and failed appearance writes are never announced; overlapping requests keep their order',async t=>{
-  const h=harness(t,{source:'native'}),pending=defer(),writes=[]
+  const h=harness(t,{grants:null}),pending=defer(),writes=[]
   await h.launch()
   const posts=h.posted.length
   h.orca.storage.set=async(key,value)=>{
@@ -276,7 +280,7 @@ test('Invalid and failed appearance writes are never announced; overlapping requ
 })
 test('Scan failures and bad cache are reported safely, last snapshot survives, save failures retain fresh memory',async t=>{
   const h=harness(t)
-  h.saved.set('all',Buffer.from('bad cache'))
+  h.saved.set('native-3',Buffer.from('bad cache'))
   h.collect=()=>{throw Error('private log')}
   await h.launch();await h.settle()
   assert.equal((await h.state()).parts,0);assert(!h.bar().tooltip.includes('private log'))
@@ -289,7 +293,7 @@ test('Scan failures and bad cache are reported safely, last snapshot survives, s
   h.collect=null;h.files.save=async()=>{throw Error('disk')}
   await h.tick(START+600)
   assert.equal((await h.state()).at,START+600);assert.match((await h.state()).error,/缓存/)
-  assert.equal(unpack(h.saved.get('all')).header.at,START)
+  assert.equal(unpack(h.saved.get('native-3')).header.at,START)
   h.files.open=async()=>{throw Error('cannot open')}
   assert(!(await h.api('open')).ok)
 })
@@ -309,9 +313,9 @@ test('Toolbar defaults to today, repeated full checks still available with Shift
  await h.cmd('atlas.refresh');await h.settle()
  assert.deepEqual(h.history().map(e=>e[1]),[30,1,30,30])
  const h2=harness(t,{interval:0})
- h2.saved.set('all',pack(sample()))
+ h2.saved.set('native-3',pack(sample()))
  await h2.launch();await h2.api('refresh');await h2.settle()
- assert.deepEqual(h2.history(),[['all',30]])
+ assert.deepEqual(h2.history(),[['native-3',30]])
 })
 test('Patch is version-bound and contains no session keys. Reassembled records match the full snapshot',async t=>{
  const {decodeBase64,restoreHistory}=await import('../editor/bridge.js')
@@ -370,13 +374,13 @@ test('Year is opt-in, cached, and survives today, full refresh, restart, and rol
   assert.deepEqual(h.history().map(x=>x[1]),[30,365,1])
   assert.equal((await h.summary('365d')).total.tokens,year.total.tokens)
   const restored=harness(t,{interval:0})
-  restored.saved.set('all',await download(h))
+  restored.saved.set('native-3',await download(h))
   await restored.launch();await restored.api('history');await restored.settle()
   assert.equal(restored.scans.length,0)
   assert((await restored.state()).historyReady)
   await h.api('refresh',{full:true});await h.settle()
   await h.tick(BJ+DAY+1)
-  assert.deepEqual(h.history().slice(-2),[['all',365],['all',365]])
+  assert.deepEqual(h.history().slice(-2),[['native-3',365],['native-3',365]])
   assert.equal((await h.summary('365d')).begin,BJ-363*DAY)
 })
 test('History waits for normal refresh, coalesces callers, and cancels on source change',async t=>{
@@ -392,11 +396,11 @@ test('History waits for normal refresh, coalesces callers, and cancels on source
   assert.equal((await h.state()).scanDays,365)
   assert.equal((await h.summary('today')).total.n,2)
   h.collect=null
-  await h.configure({source:'magpie'});year.resolve(sample(START,365));await h.settle()
+  await h.api('access',{ids:['codex']});year.resolve(sample(START,365));await h.settle()
   assert(h.scans[1].signal.aborted)
-  assert.deepEqual(h.history(),[['all',30],['all',365],['magpie',30]])
+  assert.deepEqual(h.history(),[['native-3',30],['native-3',365],['native-2',30]])
   assert(!(await h.state()).historyReady)
-  assert.equal(unpack(h.saved.get('all')).header.begin,BJ-29*DAY)
+  assert.equal(unpack(h.saved.get('native-3')).header.begin,BJ-29*DAY)
 })
 test('A failed year or a short export cannot replace a good month or label it as a year',async t=>{
   const h=harness(t)
@@ -433,7 +437,7 @@ test('Annual data round trips through the editor and its daily patch without los
 })
 
 test('Native startup waits for consent; revocation cancels a live scan and clears the view',async t=>{
-  const h=harness(t,{source:undefined})
+  const h=harness(t,{grants:null})
   await h.launch();await h.settle()
   assert.deepEqual((await h.state()).access.selected,[])
   assert.deepEqual(h.history(),[])
@@ -457,36 +461,49 @@ test('Native startup waits for consent; revocation cancels a live scan and clear
   assert.deepEqual(h.storage.get('native-readers-v2'),[])
 })
 
-test('Native source selections and compatibility snapshots remain independent',async t=>{
-  const h=harness(t,{source:'native'})
-  h.storage.set('native-readers-v2',['devin','agy'])
-  h.saved.set('all',pack(sample()))
-  const legacy=h.saved.get('all')
+test('Saved compatibility settings cannot start scans or load old snapshots without reader consent',async t=>{
+  for(const source of ['all','magpie','orca','native','native-31']){
+    const h=harness(t,{source,grants:null})
+    h.saved.set(source,pack(sample()))
+    await h.launch();await h.tick(START+600)
+    assert.deepEqual((await h.state()).access.selected,[])
+    assert.equal((await h.state()).parts,0)
+    assert.deepEqual(h.loads,[])
+    assert.deepEqual(h.history(),[])
+    assert.equal((await h.api('access',{ids:['codex']})).ok,true)
+    await h.settle()
+    assert.deepEqual(h.loads,['native-2'])
+    assert.deepEqual(h.history(),[['native-2',30]])
+  }
+})
+
+test('Old settings are ignored on upgrade and during refresh. Only authorized reader caches are used',async t=>{
+  const h=harness(t,{source:'magpie',grants:['devin','agy']})
+  const legacy=pack(sample(START-60))
+  h.saved.set('magpie',legacy)
   await h.launch();await h.settle()
+  assert.deepEqual((await h.state()).access.selected,['devin','agy'])
+  const before=await h.state()
+  await h.configure({source:'orca'});await h.settle()
+  assert.deepEqual(await h.state(),before)
   await h.api('access',{ids:['codex']});await h.settle()
   assert.deepEqual(h.history(),[['native-5',30],['native-2',30]])
-  assert.strictEqual(legacy,h.saved.get('all'))
+  assert.deepEqual(h.loads,['native-5','native-2'])
+  assert.strictEqual(legacy,h.saved.get('magpie'))
   assert.deepEqual((await h.state()).access.selected,['codex'])
-  await h.configure({source:'magpie'});await h.settle()
-  assert.equal((await h.state()).access,null)
-  assert.equal((await h.api('access',{ids:['pi']})).ok,false)
-  await h.configure({source:'native'});await h.settle()
   assert.equal((await h.state()).source,'native-2')
 })
 
-test('Bot usage rolls up across tools, follows repricing and switches cleanly to legacy sources',async t=>{
-  const h=harness(t,{source:'native'})
-  h.storage.set('native-readers-v2',['devin','codex'])
+test('Bot usage rolls up across tools, follows repricing and updates on ownership changes',async t=>{
+  const h=harness(t)
   let owner='bot-a'
   h.collect=(scope,days)=>{
     const data=sample(h.clock,days,scope)
-    if(scope.startsWith('native-')){
-      const {header}=data
-      header.bots=[['bot-a','开发'],['bot-b','测试']]
-      header.sourceKey=owner
-      header.dims[0].push(owner)
-      header.dims[1].push('bot-a')
-    }
+    const {header}=data
+    header.bots=[['bot-a','开发'],['bot-b','测试']]
+    header.sourceKey=owner
+    header.dims[0].push(owner)
+    header.dims[1].push('bot-a')
     return data
   }
   await h.launch();await h.settle()
@@ -503,17 +520,17 @@ test('Bot usage rolls up across tools, follows repricing and switches cleanly to
   assert.deepEqual(h.history().map(x=>x[1]),[30,1,30])
   assert.deepEqual((await h.summary('30d')).bots.map(b=>[b.id,b.n]),[['bot-b',2],['bot-a',1]])
   assert.equal((await h.summary('yesterday')).bots[0].id,'bot-b')
-  await h.configure({source:'magpie'});await h.settle()
-  assert.deepEqual((await h.summary()).bots.map(b=>b.id),[''])
+  await h.api('access',{ids:[]});await h.settle()
+  assert.equal((await h.summary()).total.n,0)
+  assert.deepEqual((await h.summary()).bots,[])
 })
 
 test('An incomplete native read cannot displace a complete snapshot',async t=>{
-  const h=harness(t,{source:'native'})
-  h.storage.set('native-readers-v2',['devin','codex'])
+  const h=harness(t)
   await h.launch();await h.settle()
   const before=await h.state(),saved=h.saved.get('native-3')
   h.collect=(scope,days)=>{
-    const next=sample(h.clock,days,'orca')
+    const next=sample(h.clock,days,'native-1')
     next.header.incomplete=true
     return next
   }
