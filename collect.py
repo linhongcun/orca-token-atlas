@@ -251,33 +251,28 @@ def encode(head, columns):
     return base64.b64encode(buf.getbuffer())
 
 
-def native_calls(selected, dbs, begin, at, warn, force, scan_state):
+def native_calls(selected, dbs, begin, at, cached):
     import reader_jsonl
-    with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
-        for agent in READERS:
-            if agent not in selected:
-                continue
-            try:
-                args = (HOME, PROFILE, begin, at, cached.warn, cached)
-                if agent == 'devin':
-                    import reader_devin
-                    yield from reader_devin.read(*args, dbs, True)
-                elif agent == 'agy':
-                    import reader_agy
-                    yield from reader_agy.read(*args)
-                elif agent == 'codex':
-                    import reader_codex
-                    yield from reader_codex.read(*args)
-                else:
-                    yield from reader_jsonl.read(agent, *args)
-            except ScanError:
-                raise
-            except Exception:
-                raise ScanError(AGENTS[agent]+' 读取失败，请检查会话权限或稍后重试。') from None
-
-
-        if cached.incomplete:
-            scan_state['incomplete'] = True
+    for agent in READERS:
+        if agent not in selected:
+            continue
+        try:
+            args = (HOME, PROFILE, begin, at, cached.warn, cached)
+            if agent == 'devin':
+                import reader_devin
+                yield from reader_devin.read(*args, dbs, True)
+            elif agent == 'agy':
+                import reader_agy
+                yield from reader_agy.read(*args)
+            elif agent == 'codex':
+                import reader_codex
+                yield from reader_codex.read(*args)
+            else:
+                yield from reader_jsonl.read(agent, *args)
+        except ScanError:
+            raise
+        except Exception:
+            raise ScanError(AGENTS[agent]+' 读取失败，请检查会话权限或稍后重试。') from None
 
 
 def scan(days=30, magpie=True, orca=True, native=None, force=False):
@@ -333,7 +328,7 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
             path = '本地会话' if route == 'log' else 'Magpie 网关'
             add(ts, src, tool, name, metrics, effort, code, path, sid, cost)
 
-    def add(ts, src, tool, name, metrics, effort, code, path, sid, cost):
+    def add(ts, src, tool, name, metrics, effort, code, path, sid, cost, bot=None):
         if min(metrics) < 0 or max(metrics) > 0xffffffff:
             raise ScanError('用量数值超出可记录范围。')
         if src not in source_ids:
@@ -343,6 +338,8 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
             sources.append(src)
             agents.append(tool)
         slot = (source_ids[src], name, safe(effort), code, path)
+        if bot:
+            slot += (bot,)
         if slot not in spec:
             if len(dims) >= 50000:
                 raise ScanError(TOO_LARGE)
@@ -378,16 +375,24 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
     count = len(sources)
     if magpie:
         collect(dict(env, HOME=str(HOME), TMPDIR=tempfile.gettempdir()))
-    scan_state = {}
+    scan_state, bot_version = {}, ''
     if native:
+        import orca_bots
         managed = {label for _,label in dbs}
-        for r in native_calls(native, dbs, begin, at, warn, force, scan_state):
-            if not begin <= r.ts <= at:
-                continue
-            name = readable_model(safe(r.model))
-            tool = AGENTS[r.agent]
-            add(r.ts, r.source or tool, tool, name, r[3:9], r.effort, r.status,
-                '本地会话', r.session, r.cost)
+        with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
+            midnight = at - (at + 28800) % 86400
+            bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
+            if bots:
+                scan_state['bots'] = bots
+            for r in native_calls(native, dbs, begin, at, cached):
+                if not begin <= r.ts <= at:
+                    continue
+                name = readable_model(safe(r.model))
+                tool = AGENTS[r.agent]
+                add(r.ts, r.source or tool, tool, name, r[3:9], r.effort, r.status,
+                    '本地会话', r.session, r.cost, bot_links.get((r.agent, r.session)))
+            if cached.incomplete:
+                scan_state['incomplete'] = True
         # Managed sources must form the prefix expected by mergeToday.
         order = sorted(range(len(sources)), key=lambda i: sources[i] not in managed)
         remap = {old:new for new,old in enumerate(order)}
@@ -410,10 +415,10 @@ def scan(days=30, magpie=True, orca=True, native=None, force=False):
         # S remains a local dictionary index. A keyed digest lets the worker merge
         # sessions across midnight without persisting account names or raw IDs.
         key = bytes.fromhex(salt)
-        # A changed account set invalidates yesterday's source labels even if
-        # there were no calls on one of the accounts today. Never export paths.
+        # Changes to account or Bot ownership invalidate historical labels.
+        # Use a keyed comparison across scans without exporting paths.
         coverage = json.dumps([(str(p), label) for p, label in dbs]).encode()
-        head['sourceKey'] = hmac.digest(key, b'sources:' + coverage, 'sha256')[:12].hex()
+        head['sourceKey'] = hmac.digest(key, b'sources:' + coverage + bot_version.encode(), 'sha256')[:12].hex()
         head['sessionKeys'] = [''] + [
             hmac.digest(key, json.dumps(pair, ensure_ascii=False, separators=(',', ':')).encode(),
                         'sha256')[:12].hex() for pair in ids

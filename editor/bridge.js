@@ -20,6 +20,49 @@ export async function decode(text) {
   return decodeBase64(block(text));
 }
 
+// Shared by the collector bridge and the editor, including imported snapshots.
+// Dimensions without a Bot link keep the original five fields.
+export function validDimensions({dims,sources,bots}) {
+  const ids=new Set();
+  const label=s=>typeof s==='string' && s.length<=512;
+  if(bots!==undefined) {
+    if(!Array.isArray(bots) || bots.length>2048)return false;
+    for(const pair of bots){
+      if(!Array.isArray(pair) || pair.length!==2)return false;
+      const [id,name]=pair;
+      if(typeof id!=='string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(id) || ids.has(id) ||
+         !label(name) || !name.trim())return false;
+      ids.add(id);
+    }
+  }
+  return Array.isArray(dims) && dims.length<=50000 && dims.every(d=>Array.isArray(d) &&
+    (d.length===5 || (d.length===6 && ids.has(d[5]))) && Number.isInteger(d[0]) &&
+    d[0]>=0 && d[0]<sources.length && d.slice(1).every(label) && ['正常','失败','取消'].includes(d[3]));
+}
+
+// Keep the directory order for menus, but number namesakes by stable id. A
+// renamed Bot or an actual Bot named “未归属” must never absorb another's usage.
+export function botLabels(bots=[]) {
+  const reserved=new Set(['未归属','全部 Bot','仅看 Bot','其他']);
+  const counts=new Map(),labels=new Map(),next=new Map();
+  for(const [id,name] of bots){
+    counts.set(name,(counts.get(name)||0)+1);
+    labels.set(id,name);
+  }
+  const taken=new Set([...reserved,...counts.keys()]);
+  for(const id of [...labels.keys()].sort()){
+    const name=labels.get(id);
+    if(!reserved.has(name) && counts.get(name)===1)continue;
+    let n=next.get(name)||1;
+    while(taken.has(name+' · '+n))n++;
+    const value=name+' · '+n;
+    taken.add(value);
+    labels.set(id,value);
+    next.set(name,n+1);
+  }
+  return labels;
+}
+
 // Only a client with the exact previous snapshot may reuse its historical tail.
 // D and S index per-version tables; keep the other eight columns byte-for-byte.
 export function restoreHistory(previous,prefix) {
@@ -80,9 +123,7 @@ export async function decodeBase64(value) {
       (agents!==undefined && (!labels(agents) || agents.length!==sources.length)) ||
       (count!==undefined && (!Number.isInteger(count) || count<0 || count>sources.length)) ||
       (warnings!==undefined && !labels(warnings)) ||
-      !Array.isArray(dims) || dims.length>50000 || !dims.every(d => Array.isArray(d) &&
-       d.length===5 && Number.isInteger(d[0]) && d[0]>=0 && d[0]<sources.length &&
-       d.slice(1).every(label) && ['正常','失败','取消'].includes(d[3]))) throw Error('format');
+      !validDimensions(header)) throw Error('format');
   const columns = Array.from({length:width}, (_,i)=>new Uint32Array(buffer,start+n*4*i,n));
   for (let i=0; i<n; i++) {
     const t=columns[0][i];

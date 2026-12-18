@@ -62,6 +62,48 @@ test('Empty days are valid unless they would erase an existing day, anonymous ro
   assert.equal(mergeToday(history,today).header.n,today.header.n+1)
   assert.throws(()=>mergeToday(full,empty))
 })
+test('Bot attribution survives daily replacement, directory changes and the editor patch',async()=>{
+  const {decodeBase64,restoreHistory}=await import('../editor/bridge.js')
+  const source={sources:['Codex'],agents:['Codex'],sessionKeys:['']},base=dim(0,'GPT')
+  const history=make({...source,begin:t-364*day,
+    bots:[['a','旧名称'],['b','历史'],['c','过期']],
+    dims:[[...base,'a'],[...base,'b'],[...base,'c'],base]
+  },[row(9,2,0,5,52),row(-1,0,0,8,12),row(-day,1,0,45,130),row(-day*364,3,0,82,5)])
+  const update=make({...source,bots:[['d','同名'],['a','同名'],['idle','本月空闲']],
+    dims:[[...base,'d'],[...base,'a'],base]
+  },[row(25,1,0,9,25),row(12,0,0,14,100),row(7,2,0,2,0xffffffff)])
+  const remap={},merged=mergeToday(history,update,remap)
+  assert.deepEqual(merged.header.bots,[...update.header.bots,['b','历史']])
+  assert.equal(merged.header.dims.length,4)
+  assert.deepEqual(expanded(merged),[...expanded(update),...expanded(history).slice(1)])
+  assert.deepEqual(mergeToday(merged,update),merged)
+  const prefix={header:{...merged.header,n:update.header.n,remap},
+    columns:merged.columns.map(c=>c.slice(0,update.header.n))}
+  const decode=d=>decodeBase64(pack(d).toString('base64'))
+  assert.deepEqual(restoreHistory(await decode(history),await decode(prefix)),unpack(pack(merged)))
+  const yearly=aggregate(merged,new Map(),'365d',t)
+  assert.deepEqual(yearly.bots.map(b=>[b.id,b.name,b.n]),[
+    ['','未归属',2],['b','历史',1],['a','同名 · 1',2],['d','同名 · 2',1],['idle','本月空闲',0]
+  ])
+  for(const range of ['today','yesterday','7d','30d','365d']){
+    const {bots,total}=aggregate(merged,new Map(),range,t)
+    for(const k of ['tokens','n','priced','input','cache'])
+      assert.equal(bots.reduce((sum,g)=>sum+g[k],0),total[k])
+    assert(Math.abs(bots.reduce((sum,g)=>sum+g.usd,0)-total.usd)<1e-10)
+  }
+})
+test('Unlinked usage stays separate from Bot rows, malformed references fail on every input path',async()=>{
+  const {decodeBase64}=await import('../editor/bridge.js')
+  const {bots,total}=aggregate(today,new Map(),'today',t)
+  assert.deepEqual(bots,[{...total,id:'',name:'未归属'}])
+  const wrong=structuredClone(today)
+  wrong.header.bots=[['real','Bot']]
+  wrong.header.dims[0].push('missing')
+  const bytes=pack(wrong)
+  assert.throws(()=>unpack(bytes), /format/)
+  await assert.rejects(decodeBase64(bytes.toString('base64')), /format/)
+  assert.throws(()=>mergeToday(full,wrong), /快照/)
+})
 test('Fail closed on a different day, invalid tables, source/session conflict or unsorted rows',()=>{
   for (const corrupt of [
     x=>{x.header.at=t+day}, x=>{x.header.at=t+10}, x=>{x.header.begin+=day},

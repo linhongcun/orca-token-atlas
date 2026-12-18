@@ -1,5 +1,6 @@
 import {gzip, gzipSync, gunzipSync} from 'node:zlib';
 import {promisify} from 'node:util';
+import {botLabels,validDimensions} from './editor/bridge.js';
 import {PRICE_UNIT,isSweQuote,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
 
 export const DAY=86400, UNKNOWN=0xffffffff, PART=512*1024;
@@ -16,11 +17,10 @@ export function unpack(binary){
   if(schema!==2||!Number.isInteger(n)||n<0||offset+40*n!==bytes.length||
      !Number.isInteger(at)||!Number.isInteger(begin)||midnight(begin)!==begin||
      begin<0||at<begin||at>0xffffffff||at-begin>=365*DAY||
-     !Array.isArray(dims)||dims.length>50000||!Array.isArray(sources)||sources.length>2048||
+     !Array.isArray(sources)||sources.length>2048||
      !Array.isArray(agents)||agents.length!==sources.length||
      ![...agents,...sources].every(x=>typeof x==='string'&&x.length<=512)||
-     !dims.every(d=>Array.isArray(d)&&d.length===5&&Number.isInteger(d[0])&&d[0]>=0&&d[0]<sources.length&&
-       d.slice(1).every(x=>typeof x==='string'&&x.length<=512)&&['正常','失败','取消'].includes(d[3])))throw Error('format');
+     !validDimensions(header))throw Error('format');
   const columns=Array.from({length:10},(_,i)=>new Uint32Array(bytes.buffer,bytes.byteOffset+offset+n*4*i,n));
   const [t,d]=columns;
   for(let i=0;i<n;i++)if(t[i]<begin||t[i]>at||d[i]>=dims.length||(i&&t[i]>t[i-1]))throw Error('rows');
@@ -71,9 +71,14 @@ function named(groups,key){
 export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quotes){
   const len=range==='365d'?365:range==='30d'?30:range==='7d'?7:1;
   const start=midnight(ts)-(range==='yesterday'?1:len-1)*DAY,stop=start+len*DAY;
-  const total=group('全部'),byModel=new Map(),bySource=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
+  const total=group('全部'),byModel=new Map(),bySource=new Map(),byBot=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
   if(data){
     const {header:h,columns:[T,D,I,O,C,W]}=data;
+    for(const [id,name] of botLabels(h.bots))byBot.set(id,{id,...group(name)});
+    // Resolve the directory once per dimension, never once per request. Unlinked
+    // requests can come from non-Bot sessions or from missing session metadata.
+    const unassigned={id:'',...group('未归属')};
+    const botGroups=h.dims.map(d=>byBot.get(d[5])||unassigned);
     const {values,origins}=quotes||quoteRows(h,data.columns,rates,sweMode);
     for(let i=0;i<h.n;i++){
       if(T[i]<start)break;
@@ -83,16 +88,18 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
       add(total,tokens,input,C[i],usd,origin,list);
       add(named(byModel,model),tokens,input,C[i],usd,origin,list);
       add(named(bySource,h.sources[src]),tokens,input,C[i],usd,origin,list);
+      add(botGroups[d],tokens,input,C[i],usd,origin,list);
       hours[Math.floor((T[i]-start)/3600)%24]+=tokens;
       days[Math.floor((T[i]-start)/DAY)]+=tokens;
     }
+    if(unassigned.n)byBot.set('',unassigned);
   }
-  const models=ranked(byModel),sources=ranked(bySource);
-  for(const g of [total,...models,...sources]){
+  const models=ranked(byModel),sources=ranked(bySource),bots=ranked(byBot);
+  for(const g of [total,...models,...sources,...bots]){
     g.usd/=PRICE_UNIT;g.sweList/=PRICE_UNIT;g.sweUsd/=PRICE_UNIT;
   }
   const {begin=0,at=0,warnings=[]}=data?.header??{};
-  return {total,models,sources,hours,days,begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
+  return {total,models,sources,bots,hours,days,begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
 }
 function compact(n){
   const scale=n>=1e9?1e9:n>=1e6?1e6:n>=1e3?1e3:1;

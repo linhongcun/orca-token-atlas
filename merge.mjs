@@ -1,6 +1,8 @@
 // Schema 2: T, D, input, output, read, write, first, duration, S, cost.
 // D indexes a per-snapshot dimension table. S=0 is anonymous; other sessions
 // have a 96-bit HMAC of [source, session] supplied by the local collector.
+import { validDimensions } from './editor/bridge.js'
+
 const day = 86400
 const uint = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff
 const strings = a => Array.isArray(a) && a.every(v => typeof v === 'string')
@@ -12,7 +14,7 @@ function indexSlice({header:h, columns:c}, start, sources, sessionOwners) {
   requireValid(h.schema === 2 && uint(h.n) && uint(h.at) && uint(h.begin) &&
     strings(h.sources) && strings(h.agents) && h.sources.length === h.agents.length &&
     new Set(h.sources).size === h.sources.length && uint(h.orca) && h.orca <= h.sources.length &&
-    strings(h.warnings) && Array.isArray(h.dims) && Array.isArray(c) && c.length === 10)
+    strings(h.warnings) && validDimensions(h) && Array.isArray(c) && c.length === 10)
   for (const col of c) requireValid(col instanceof Uint32Array && col.length === h.n)
   const keys = h.sessionKeys === undefined ? [''] : h.sessionKeys
   requireValid(strings(keys) && keys[0] === '' && new Set(keys).size === keys.length)
@@ -26,10 +28,7 @@ function indexSlice({header:h, columns:c}, start, sources, sessionOwners) {
     requireValid(source.agent === agent && source.managed === managed)
     sourceMap.push(source)
   }
-  for (const d of h.dims) {
-    requireValid(Array.isArray(d) && d.length === 5 && uint(d[0]) && d[0] < sourceMap.length &&
-      strings(d.slice(1)) && d[1] && ['正常','失败','取消'].includes(d[3]))
-  }
+  for (const d of h.dims) requireValid(d[1])
   // Drop dimensions and session IDs used solely by superseded rows.
   const usedDims = new Uint8Array(h.dims.length), usedKeys = new Uint8Array(keys.length)
   const owner = new Array(keys.length)
@@ -104,5 +103,16 @@ export function mergeToday(full, today, patch) {
   }
   copy(old,b.n)
   copy(fresh,0)
+  if (a.bots || b.bots) {
+    // Keep the fresh directory, including idle Bots. If an archived Bot has
+    // disappeared, retain its label only while historical rows reference it.
+    const bots = new Map(b.bots ?? a.bots)
+    const historical = new Map(a.bots)
+    for (const d of header.dims) {
+      if (d[5] && !bots.has(d[5])) bots.set(d[5],historical.get(d[5]))
+    }
+    header.bots = [...bots]
+  }
+  requireValid(validDimensions(header))
   return {header,columns}
 }

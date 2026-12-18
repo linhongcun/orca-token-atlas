@@ -1,5 +1,30 @@
 import { assert, mockEditorHost, test } from 'orca/testing'
-import { block, watch, restoreHistory } from './bridge.js'
+import { block, watch, restoreHistory, botLabels, validDimensions } from './bridge.js'
+
+test('Bot names are distinct, reserved labels stay free, suffixes are stable across reordered snapshots',()=>{
+  const bots=[['bot-b','运维'],['bot-a','运维'],['bot-c','运维 · 1'],['bot-d','未归属'],['bot-e','全部 Bot'],['bot-f','其他']]
+  const labels=botLabels(bots)
+  assert.deepEqual([...labels.keys()],bots.map(([id])=>id))
+  assert.deepEqual([...labels.values()],['运维 · 3','运维 · 2','运维 · 1','未归属 · 1','全部 Bot · 1','其他 · 1'])
+  const reversed=botLabels(bots.slice().reverse())
+  for(const [id,name] of labels)assert.equal(reversed.get(id),name)
+  assert.equal(botLabels().size,0)
+})
+
+test('Bot links are optional but every link must resolve to one registered id',()=>{
+  const dim=[0,'model','','正常','本地会话']
+  const legacy={sources:['Codex'],dims:[dim]}
+  const current={...legacy,dims:[dim,[...dim,'bot-abc']],bots:[['bot-abc','研发']]}
+  assert.equal(validDimensions(legacy),true)
+  assert.equal(validDimensions(current),true)
+  for(const bots of [undefined,null,{},[],[['bot-other','研发']],[['bot-abc','研发'],['bot-abc','测试']],
+    [['bot-abc','  ']],[['bot-abc',42]],[['bot-abc','研发','private']],[['bot-abc','a'.repeat(513)]]]){
+    assert.equal(validDimensions({...current,bots}),false)
+  }
+  for(const id of ['','../id','a'.repeat(97),42]){
+    assert.equal(validDimensions({...current,bots:[[id,'研发']],dims:[[...dim,id]]}),false)
+  }
+})
 
 test('Only the snapshot is extracted, never the surrounding HTML', () => {
   const tag = '<script type="application/octet-stream" id="snapshot">'

@@ -232,7 +232,7 @@ plot.addEventListener('keydown',e=>{
 });
 function row(g,total,tint) {
   const details=el('details');
-  details.dataset.name=g.name;
+  details.dataset.key=g.id??g.name;
   const summary=el('summary');
   const line=el('span','line');
   const name=el('b','',g.name);
@@ -253,8 +253,11 @@ function row(g,total,tint) {
   meta.title=by==='usd'?'占已计价费用的比例':'占 Token 总量的比例';
   summary.append(line,track,meta);
   const note=el('div','row-details');
-  note.append(el('b','',g.name),el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
+  note.append(el('b','',g.name));
+  if(g.id==='')note.append(el('p','','包含非 Bot 调用和缺少可靠 Bot 关联的请求，均计入总量。'));
+  if(g.n)note.append(el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
     el('p','',g.priced?'已计价 '+format.format(g.priced)+' 次 · '+exact(g.usd):'暂无可用价格'));
+  else note.append(el('p','','所选时段没有归属到此 Bot 的请求。'));
   if(g.standard)note.append(el('p','',format.format(g.standard)+' 次按内置价估算'));
   if(g.manual)note.append(el('p','',format.format(g.manual)+' 次按自定义单价估算'));
   if(g.swe)note.append(
@@ -266,16 +269,42 @@ function row(g,total,tint) {
   details.append(summary,note);
   return details;
 }
+function botScope(order) {
+  const box=$('botScope');
+  box.hidden=kind!=='bots';
+  if(box.hidden)return;
+  const bots=order.filter(g=>g.id);
+  if(!bots.length){
+    box.removeAttribute('title');
+    box.textContent=snapshot.access?'当前快照没有 Orca Bot 信息。可刷新后再查看。':'查看 Bot 用量请切换到「本地直读」。';
+    return;
+  }
+  const assigned={n:0,priced:0,tokens:0,usd:0};
+  let active=0;
+  for(const g of bots){
+    if(g.n)active++;
+    for(const k of ['n','priced','tokens','usd'])assigned[k]+=g[k];
+  }
+  const money=by==='usd';
+  const value=money?estimate(assigned):short(assigned.tokens)+' Token';
+  const ratio=money&&!assigned.priced?'—':percent(assigned[by],snapshot.total[by]);
+  box.replaceChildren(el('span','',active+' / '+bots.length+' 个 Bot 有请求'),
+    el('b','',value+(ratio==='—'?'':' · '+ratio)));
+  box.title='已归属 '+format.format(assigned.tokens)+' Token，'+(money?'占比按已计价费用计算。':'占比按全部用量计算。');
+}
 function ranking(keep=false) {
   const rows=$('rows');
-  const expanded=keep?new Set([...rows.querySelectorAll('details[open]')].map(n=>n.dataset.name)):new Set();
-  const order=snapshot[kind].slice().sort((a,b)=>b.tokens-a.tokens || b.n-a.n);
+  const expanded=keep?new Set([...rows.querySelectorAll('details[open]')].map(n=>n.dataset.key)):new Set();
+  const order=(snapshot[kind]||[]).slice().sort((a,b)=>b.tokens-a.tokens || b.n-a.n);
+  botScope(order);
   if(!order.length){rows.replaceChildren(el('p','placeholder','此时段没有请求'));return}
   const tints=new Map(order.map((g,i)=>[g,palette[i%palette.length]]));
   if(by==='usd') order.sort((a,b)=>b.usd-a.usd || Number(Boolean(b.priced))-Number(Boolean(a.priced)));
+  // Keep the non-Bot remainder separate, even when it dominates the total.
+  if(kind==='bots')order.sort((a,b)=>Number(!a.id)-Number(!b.id));
   rows.replaceChildren(...order.map(g=>{
-    const item=row(g,snapshot.total,tints.get(g));
-    item.open=expanded.has(g.name);
+    const item=row(g,snapshot.total,g.id===''?'var(--series-5)':tints.get(g));
+    item.open=expanded.has(item.dataset.key);
     return item;
   }));
 }
@@ -359,7 +388,7 @@ function show(s) {
     $('waiting').replaceChildren(el('b','',label),el('span','',hint));
     return;
   }
-  const key=JSON.stringify([range,dayStart(now),s.at,s.earliest,s.sweMode,s.total,s.models,s.sources,s.hours,s.days]);
+  const key=JSON.stringify([range,dayStart(now),s.at,s.earliest,s.sweMode,s.total,s.models,s.sources,s.bots,s.hours,s.days]);
   if(key===signature)return;
   totals(s.total);
   trend(s,now);

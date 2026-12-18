@@ -104,6 +104,7 @@ def index(root, begin, end, warn, force=False):
                 warn('部分会话未能写入本地索引。')
         yield from (r for r in rows if begin <= r.ts <= end)
 
+    cached.session_digest = digest
     cached.warn = report
     cached.incomplete = False
     try:

@@ -171,6 +171,9 @@ main { overflow: auto; scrollbar-width: thin; flex: 1; padding: 0 var(--pad) 4px
 .tabs button[aria-pressed=true]::after { content:""; width:100%; height:2px; background:var(--accent); position:absolute; bottom:0; left:0; border-radius:3px }
 .order { gap: 1px; background:var(--soft); border-radius:7px; padding:2px }
 .order button { font-size:11px; color:var(--faint); padding: 3px 9px; border-radius: 5px }
+#botScope { display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px 6px; margin:3px 0; padding:8px 10px; color:var(--faint); background:var(--soft); border-radius:8px; font-size:11px }
+#botScope b { color:var(--accent) }
+#rows details[data-key=""] .line b { color:var(--faint) }
 details { padding:10px 0 }
 details+details { border-top:1px solid var(--hairline) }
 summary { list-style:none; cursor:pointer }
@@ -215,12 +218,14 @@ footer { flex:none; padding: 10px var(--pad) 12px; border-top:1px solid var(--ha
   .hero { padding-inline:10px }
   .hero-totals span { font-size:11px; gap:4px }
   .meta { font-size:10.5px }
+  .tabs { gap:10px }
+  .order button { padding-inline:6px }
 }
 @media (max-width:250px) {
   .hero-totals small { display:none }
   .hero-totals { column-gap:6px }
-  .order button { padding-inline:6px }
-  .tabs { gap:10px }
+  .order button { padding-inline:5px }
+  .tabs { gap:8px }
   .grant button { padding-inline:4px }
 }
 @media (max-width:210px) {
@@ -232,6 +237,7 @@ footer { flex:none; padding: 10px var(--pad) 12px; border-top:1px solid var(--ha
   .period button:nth-child(-n+2) { grid-column: span 3 }
   .hero-totals span { font-size:10.5px }
   .hero .hero-totals svg { display:none }
+  .ranking .order { margin-left:auto }
   #axis.months span { font-size:9px }
 }
 @media (max-height:400px) {

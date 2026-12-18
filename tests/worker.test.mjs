@@ -474,6 +474,39 @@ test('Native source selections and compatibility snapshots remain independent',a
   assert.equal((await h.state()).source,'native-2')
 })
 
+test('Bot usage rolls up across tools, follows repricing and switches cleanly to legacy sources',async t=>{
+  const h=harness(t,{source:'native'})
+  h.storage.set('native-readers-v2',['devin','codex'])
+  let owner='bot-a'
+  h.collect=(scope,days)=>{
+    const data=sample(h.clock,days,scope)
+    if(scope.startsWith('native-')){
+      const {header}=data
+      header.bots=[['bot-a','开发'],['bot-b','测试']]
+      header.sourceKey=owner
+      header.dims[0].push(owner)
+      header.dims[1].push('bot-a')
+    }
+    return data
+  }
+  await h.launch();await h.settle()
+  const before=await h.summary()
+  assert.equal(before.bots[0].tokens,before.total.tokens)
+  assert.equal(before.bots[0].n,2)
+  assert.equal(before.bots[1].n,0)
+  await h.api('rate',{name:'SWE-2.1',value:[1e6,2e6,3e6,4e6]})
+  const after=await h.summary()
+  assert.equal(after.bots[0].usd,after.total.usd)
+  assert.equal(after.bots[0].manual,1)
+  owner='bot-b'
+  await h.tick(START+300)
+  assert.deepEqual(h.history().map(x=>x[1]),[30,1,30])
+  assert.deepEqual((await h.summary('30d')).bots.map(b=>[b.id,b.n]),[['bot-b',2],['bot-a',1]])
+  assert.equal((await h.summary('yesterday')).bots[0].id,'bot-b')
+  await h.configure({source:'magpie'});await h.settle()
+  assert.deepEqual((await h.summary()).bots.map(b=>b.id),[''])
+})
+
 test('An incomplete native read cannot displace a complete snapshot',async t=>{
   const h=harness(t,{source:'native'})
   h.storage.set('native-readers-v2',['devin','codex'])
