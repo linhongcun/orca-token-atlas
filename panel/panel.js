@@ -60,7 +60,7 @@ const needsHistory = s => range==='365d' && !s?.historyReady;
 const historyPending = s => range==='365d' && (requestingHistory || (!offline && s?.historyPending));
 function refreshControls() {
   const busy=working || historyPending(snapshot) || (!offline && snapshot?.busy);
-  $('refresh').disabled=Boolean(busy);
+  $('refresh').disabled=Boolean(busy||snapshot?.access&&!snapshot.access.selected.length);
   $('refresh').setAttribute('aria-busy', String(Boolean(busy)));
   $('open').disabled=opening;
 }
@@ -228,6 +228,7 @@ function row(g,total,tint) {
   const note=el('div','row-details');
   note.append(el('b','',g.name),el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
     el('p','',g.priced?'已计价 '+format.format(g.priced)+' 次 · '+exact(g.usd):'暂无可用价格'));
+  if(g.standard)note.append(el('p','',format.format(g.standard)+' 次按内置价估算'));
   if(g.manual)note.append(el('p','',format.format(g.manual)+' 次按自定义单价估算'));
   if(g.swe)note.append(
     el('p','','SWE-2.1 · '+sweBasis()+' '+amount(g.sweUsd)+' · '+format.format(g.swe)+' 次'),
@@ -251,11 +252,60 @@ function ranking(keep=false) {
     return item;
   }));
 }
+function updateReaders(){
+  const count=$('readerList').querySelectorAll('input:checked').length;
+  $('toggleAll').textContent=count===snapshot.access.readers.length?'取消全选':'全选';
+  $('applyAccess').disabled=!count&&!snapshot.access.selected.length;
+  text('applyAccess',count?'允许读取 '+count+' 个来源':snapshot.access.selected.length?'停止读取':'开始统计');
+}
+function readerSettings(access){
+  const box=$('access');
+  box.hidden=!access;
+  const key=JSON.stringify(access||null);
+  if(box.dataset.key===key)return;
+  box.dataset.key=key;
+  if(!access)return;
+  box.open=!access.selected.length;
+  text('accessCount',access.selected.length?'已选 '+access.selected.length+' 个':'尚未授权');
+  $('readerList').replaceChildren(...access.readers.map(r=>{
+    const label=el('label'),field=el('input'),name=el('span');
+    field.type='checkbox';field.value=r.id;field.checked=access.selected.includes(r.id);
+    name.append(el('b','',r.name),el('small','',r.detail));
+    label.append(field,name);return label;
+  }));
+  updateReaders();
+}
+$('readerList').addEventListener('change',updateReaders);
+$('toggleAll').addEventListener('click',()=>{
+  const list=[...$('readerList').querySelectorAll('input')],select=list.some(x=>!x.checked);
+  for(const item of list)item.checked=select;
+  updateReaders();
+});
+$('readerForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const ids=Array.from($('readerList').querySelectorAll('input:checked'),item=>item.value);
+  $('applyAccess').disabled=true;
+  $('actionError').hidden=true;
+  try{
+    if(!(await orca.plugin.request('access',{ids})).ok)throw Error();
+    $('access').open=!ids.length;
+    await load();
+  }catch{
+    text('actionError','无法保存选择，请重试。');$('actionError').hidden=false;
+  }finally{if(snapshot?.access)updateReaders()}
+});
 function show(s) {
   const now=Math.floor(Date.now()/1000);
   snapshotDay=dayStart(now);
   snapshot=s;
   status(s,now);
+  readerSettings(s.access);
+  const locked=s.access&&!s.access.selected.length;
+  document.querySelector('.period').hidden=!!locked;
+  if(locked){
+    signature=null;chart=null;$('waiting').hidden=true;$('content').hidden=true;
+    text('update','等待选择用量来源');text('interval','');return;
+  }
   // A 30-day snapshot can still be used in other tabs while history is loading.
   const empty=needsHistory(s) || !s.at || s.uncovered;
   $('waiting').hidden=!empty;
@@ -349,7 +399,7 @@ async function act(action,force=false) {
   else working=true;
   refreshControls();
   try{
-    const options=action==='refresh'?{full:force||range==='yesterday'}:{};
+    const options=action==='refresh'?{full:force||range==='yesterday',force}:{};
     if(force && range==='365d')options.days=365;
     const result=await orca.plugin.request(action,options,{timeoutMs:30000});
     if(history && range!=='365d')return;

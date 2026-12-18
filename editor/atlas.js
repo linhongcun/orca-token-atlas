@@ -44,7 +44,7 @@ let agents,routes,agentIdx,sets,palette,sourceSets;
 const tok=i=>I[i]+O[i]+C[i]+W[i],dim=i=>H.dims[D[i]], dayNum=t=>Math.floor((t-H.begin)/day),asTime=d=>H.begin+d*day;
 const modelName=s=>s==='all'?'全部模型':s==='multi'?st.picks.model.length+' 个模型':models[+s],sourceName=s=>s==='all'?'全部来源':sourceSets.get(s)?.name||H.sources[+s];
 const active=flag=>flag?'on':'',dot=c=>'<i class="dot" style="--c:'+c+'"></i>';
-import {PRICE_UNIT,NO_PRICE,UNQUOTED,SWE_MODES,SWE_SOURCE,quoteRows,sweListCost,sweModeOrDefault} from './pricing.js';
+import {PRICE_UNIT,isSweQuote,standardRates,NO_PRICE,UNQUOTED,SWE_MODES,SWE_SOURCE,quoteRows,sweListCost,sweModeOrDefault} from './pricing.js';
 const NA=NO_PRICE,usdScale=PRICE_UNIT,rateScale=1000000;
 let P,baseP,origins,rateMap=new Map(),unquotedModels,sweMode='list';
 const priceString=v=>(v/usdScale).toFixed(v%100?8:6);
@@ -119,13 +119,13 @@ function costs(){
  const activeModels=R.byMod.map((g,i)=>({g,i})).filter(k=>k.g.n).sort((a,b)=>b.g.usd-a.g.usd||b.g.n-a.g.n);
  const rows=activeModels.map(({g,i})=>{
    const setup=unquotedModels.has(models[i])?'<button class="rateEdit" data-rate="'+i+'">'+(rateMap.has(models[i])?'编辑单价':g.swe?'自定义单价':'设置单价')+'</button>':'';
-   const origin=g.swe?' · '+SWE_MODES[sweMode]:g.manual?' · 自定义 '+full(g.manual)+' 次':'';
+   const origin=g.swe?' · '+SWE_MODES[sweMode]:g.manual?' · 自定义 '+full(g.manual)+' 次':g.standard?' · 内置价估算':'';
    return '<div class="costLine">'+dot(palette.model[i])+'<div><b>'+esc(models[i])+'</b><small>'+full(g.priced)+' / '+full(g.n)+' 次已计价'+origin+'</small></div><div><b>'+totalCost(g)+'</b>'+setup+'</div></div>'
  }).join('');
  const unlisted=models.map((m,i)=>unquotedModels.has(m)&&!R.byMod[i].n?'<button class="rateEdit" data-rate="'+i+'">'+esc(m)+' '+icon('next')+'</button>':'').join('');
- const basis=imported?'CSV 中的逐次费用':'Magpie 导出的逐次费用';
+ const basis=imported?'CSV 中的逐次费用':H.native?'会话中可用的逐次费用':'Magpie 导出的逐次费用';
  dialogue('费用明细','<div class="infobox"><div class="billTop"><span>预估费用 · USD</span><b>'+totalCost(R.a)+'</b></div>'+full(R.a.priced)+' 次已计价 · '+full(missing(R.a))+' 次未计价'+(R.a.manual?' · 自定义 '+full(R.a.manual)+' 次':'')+'</div>'+sweSummary()+
-   '<div class="billRows">'+(rows||'<p>当前筛选下没有记录。</p>')+'</div><h3>统计口径</h3><p>优先保留'+basis+'。缺价时先用自定义单价，再按所选方式折算 SWE-2.1。金额后的 + 表示仍有未计价请求。实际扣费以服务商账单为准。</p><p class="costNote">'+(live?'计价设置保存在 Orca 插件中，状态栏和侧栏同步更新。':'文件快照的计价设置只在当前标签页有效。')+'</p>'+(unlisted?'<details class="rateMore"><summary>其他可补价的模型</summary>'+unlisted+'</details>':''))
+   '<div class="billRows">'+(rows||'<p>当前筛选下没有记录。</p>')+'</div><h3>统计口径</h3><p>优先保留'+basis+'。缺价时先用自定义单价，再按所选方式折算 SWE-2.1。'+(H.native?'其他已知模型按内置 API 标准价折算，支持的 GPT 型号超过 272K 输入按长上下文计价。缓存写入采用短期单价。DeepSeek Flash 统一按峰时价估算。':'')+'金额后的 + 表示仍有未计价请求。实际扣费以服务商账单为准。</p><p class="costNote">'+(live?'计价设置保存在 Orca 插件中，状态栏和侧栏同步更新。':'文件快照的计价设置只在当前标签页有效。')+'</p>'+(unlisted?'<details class="rateMore"><summary>其他可补价的模型</summary>'+unlisted+'</details>':''))
 }
 
 document.addEventListener('change',ev=>{
@@ -135,9 +135,10 @@ document.addEventListener('change',ev=>{
  savePrices(null,null,mode)
 });
 function editPrice(i){
- const name=models[i],rates=rateMap.get(name);
+ const name=models[i],rates=rateMap.get(name),card=H.native&&standardRates.get(name);
+ const hint=card?'<p>内置标准价（新输入 / 输出 / 缓存读取 / 缓存写入）<br>'+card.slice(0,4).map(n=>n==null?'—':'$'+n).join(' / ')+(card[4]?'。超过 272K 输入时，新输入和缓存费率加倍，输出费率为 1.5 倍。':'')+'</p>':'';
  const inputs=['新输入','输出','缓存读取','缓存写入'].map((key,j)=>'<label>'+key+'<input type="number" name="r'+j+'" min="0" max="1000000" step="0.000001" inputmode="decimal" required placeholder="美元 / 百万 Token" value="'+(rates?rates[j]/rateScale:'')+'"></label>').join('');
- dialogue('自定义单价','<div class="infobox"><b>'+esc(name)+'</b><br>美元 / 百万 Token</div><form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每次费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
+ dialogue('自定义单价','<div class="infobox"><b>'+esc(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每次费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
 }
 document.addEventListener('submit',ev=>{
  const form=ev.target;if(form.id!=='rates')return;
@@ -254,7 +255,7 @@ function restrictAgent(i){
 let live=false, dataScope='', snapshotId='',rateRevision='',generation=0, syncPending=false, syncing=false, savingRate=false;
 let hostState={busy:false, interval:5, error:''};
 const ask=(name,input={})=>orca.plugin.request(name,input);
-const sourceTitle=()=>({all:'全部来源',orca:'Orca 托管 Devin',magpie:'Magpie 默认来源'})[hostState.source]||'本机';
+const sourceTitle=()=>hostState.access?'本地直读 · '+hostState.access.selected.length+' 个工具':({all:'全部来源',orca:'Orca 托管 Devin',magpie:'Magpie 默认来源'})[hostState.source]||'本机';
 const syncLabel=()=>hostState.interval?'每 '+hostState.interval+' 分钟更新':'仅手动更新';
 const historyOnly=()=>!!R&&Math.min(R.end,st.bucket?.[1]??Infinity)<=asTime(rangeAnchor());
 const needsYear=()=>live&&(st.preset===4?(!H||dayNum(H.at)<364||dayNum(H.at)!==rangeAnchor()):st.preset===null&&st.from<0);
@@ -273,9 +274,41 @@ function yearPlaceholder(){
  const explanation=loading?'首次读取近 365 天可能需要一些时间。可以先查看其他日期。':'本地快照未覆盖所选日期。加载后可查询近 365 个自然日。';
  return '<section class="panel pending" role="status"><div class="accIcon">'+icon('calendar')+'</div><h2>'+(loading?'正在读取近一年用量':'需要加载历史记录')+'</h2><p>'+explanation+'</p>'+(loading?'':'<button data-act="history" class="ctrl main">加载近一年</button>')+'</section>';
 }
+function accessForm(){
+ const {readers,selected}=hostState.access;
+ const options=readers.map(r=>'<label><input type="checkbox" value="'+esc(r.id)+'" '+
+   (selected.includes(r.id)?'checked':'')+'><span><b>'+esc(r.name)+'</b><small>'+esc(r.detail)+'</small></span></label>').join('');
+ return '<form id="readerAccess"><p>只在本机统计用量，不保存对话正文，不更改账号或切换设置。</p>'+
+   '<div class="readers">'+options+'</div><div class="grantFoot"><button type="button" class="textbtn" data-act="toggleReaders">全选</button>'+
+   '<button type="submit" class="ctrl main">保存选择</button></div><p role="alert"></p></form>'
+}
+function updateAccess(){
+ const form=$('#readerAccess');
+ if(!form)return;
+ const count=form.querySelectorAll('input:checked').length;
+ const apply=form.querySelector('[type=submit]');
+ apply.disabled=!count&&!hostState.access.selected.length;
+ apply.textContent=count?'允许读取 '+count+' 个来源':hostState.access.selected.length?'停止读取':'开始统计';
+ form.querySelector('[type=button]').textContent=count===hostState.access.readers.length?'取消全选':'全选';
+}
+document.addEventListener('change',e=>{if(e.target.closest('#readerAccess'))updateAccess()});
+document.addEventListener('submit',async ev=>{
+ const f=ev.target;
+ if(f.id!=='readerAccess')return;
+ ev.preventDefault();
+ const ids=Array.from(f.querySelectorAll('input:checked'),el=>el.value);
+ f.querySelector('[type=submit]').disabled=true;
+ try{
+  if(!(await ask('access',{ids})).ok)throw Error();
+  $('#modal').close();syncLive();
+ }catch{
+  f.querySelector('[role=alert]').textContent='无法保存选择，请重试。';updateAccess()
+ }
+});
 function presentState(){
  const el=$('#atlasState'),btn=$('#sync'),s=hostState;
- btn.hidden=!live;btn.disabled=s.busy;btn.classList.toggle('rotating',!!s.busy);
+ const locked=!!(live&&s.access&&!s.access.selected.length);
+ btn.hidden=!live||locked;btn.disabled=s.busy;btn.classList.toggle('rotating',!!s.busy);
  const progress=s.scanDays===365?'读取近一年':s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'同步中';
  const period=s.historyDays===365?'近一年':'近 30 天';
  btn.title=s.busy?progress:needsYear()?'加载近一年':historyOnly()?'刷新'+period:'刷新今天 · 按住 Shift 点击可重读'+period;
@@ -283,9 +316,22 @@ function presentState(){
  const when=H?stamp(H.at):'';
  $('#stamp').innerHTML='<i class="live"></i>'+(live?(s.busy?progress:s.interval?'自动更新':'手动更新'):'本地快照')+'<span class="time">'+(when?' '+when:'')+'</span>'+icon('info');
  $('#stamp').title=live?sourceTitle()+' · '+syncLabel()+(when?' · 快照 '+when:''):'查看文件快照信息';
- $('#stamp').disabled=!R;
+ $('#stamp').disabled=!R&&!s.access;
+ if(live&&s.access&&!R){
+  $('#stamp').innerHTML=icon('layers')+'本地来源';
+  $('#stamp').dataset.act='readers';
+ }else $('#stamp').dataset.act='info';
  $('#stamp').classList.toggle('stale',!!s.error||!!(H&&rangeAnchor()>dayNum(H.at)));
  el.hidden=!s.error;el.className='notice warn';el.textContent=s.error+(s.error&&R&&!needsYear()?' 当前显示上次成功的快照。':'');
+ if(locked){
+  $('header').inert=false;
+  if(!$('#main #readerAccess')){
+   $('#modal #readerAccess')?.remove();
+   $('#main').innerHTML='<section class="panel onboarding"><div class="localBadge">'+icon('layers')+' 本地直读</div><h2>选择要统计的工具</h2>'+accessForm()+'</section>';
+   updateAccess();setTheme();
+  }
+  return;
+ }
  if(needsYear()){
   $('header').inert=false;
   $('#main').innerHTML=yearPlaceholder();
@@ -293,7 +339,7 @@ function presentState(){
  }
  if(!R&&live){
   $('header').inert=false;
-  $('#main').innerHTML='<section class="panel pending"><div class="accIcon">'+icon('layers')+'</div><h2>'+(s.busy?'正在读取本机用量':'尚未载入用量')+'</h2><p>'+esc(sourceTitle())+' · '+syncLabel()+'</p>'+(s.busy?'<p>首次核对近 30 天的记录可能需要约一分钟。</p>':'<button data-act="sync" class="ctrl main">立即刷新</button><button class="textbtn" data-act="history">查询近一年</button>')+'</section>';
+  $('#main').innerHTML='<section class="panel pending"><div class="accIcon">'+icon('layers')+'</div><h2>'+(s.busy?'正在读取本机用量':'尚未载入用量')+'</h2><p>'+esc(sourceTitle())+' · '+syncLabel()+'</p>'+(s.busy?'<p>首次读取可能需要几分钟，完成后将自动显示。</p>':'<button data-act="sync" class="ctrl main">立即刷新</button><button class="textbtn" data-act="history">查询近一年</button>')+'</section>';
  }
 }
 function problem(){
@@ -376,6 +422,7 @@ async function syncLive(){
   const s=await ask('state');
   if(which!==generation)return;
   if(dataScope&&dataScope!==s.source){
+   $('#main').replaceChildren();
    clearTimeout(rolloverTimer);st=fresh();H=R=null;snapshotId='';
    $('#nav').replaceChildren();$('#toolbar').replaceChildren();$('#footer').replaceChildren();
   }
@@ -407,20 +454,24 @@ async function refreshLive(force=false){
  const full=force||historyOnly();
  hostState={...hostState,busy:true,scanDays:full?hostState.historyDays||30:1};presentState();
  try{
-  const response=await ask('refresh',{full});
+  const response=await ask('refresh',{full,force});
   if(!response.ok)toast(response.error||'稍后重试');
   syncLive();
  }catch{problem()}
 }
-$('#modal').addEventListener('close',()=>{if(syncPending)syncLive()});
+$('#modal').addEventListener('close',()=>{
+ if(!$('#modal').open)$('#modal #readerAccess')?.remove();
+ if(syncPending)syncLive();
+});
 
 function setTheme(){document.body.classList.add('switching');document.documentElement.dataset.theme=theme;requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove('switching')));$('#theme').innerHTML=icon(theme==='dark'?'sun':'moon')}
-function sum(){return {usd:0,priced:0,manual:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
+function sum(){return {usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
 function add(g,r,total){
  if(P[r]!==NA){
   g.priced++;g.usd+=P[r];
   if(origins[r]===1)g.manual++;
-  if(origins[r]>=2){g.swe++;g.sweList+=sweListCost(I[r],O[r],C[r]);g.sweUsd+=P[r]}
+  if(origins[r]>=8)g.standard++;
+  if(isSweQuote(origins[r])){g.swe++;g.sweList+=sweListCost(I[r],O[r],C[r]);g.sweUsd+=P[r]}
  }
  g.n++;g.t+=total;g.i+=I[r];g.o+=O[r];g.c+=C[r];g.w+=W[r];if(F[r]){g.f+=F[r];g.fc++}if(L[r]){g.l+=L[r];g.lc++}if(!g.last)g.last=T[r];
  if(dim(r)[3]==='失败')g.fail++;else if(dim(r)[3]==='取消')g.can++
@@ -756,7 +807,7 @@ function request(r){
 function info(){
  const additional=H.orca?'本次另合并了 '+H.orca+' 个 Orca 托管的 Devin 会话库，按账号编号末六位区分。Devin Local 是默认目录，可能包含使用系统登录的 Orca 会话。':'';
  const source=live?'当前统计 '+sourceTitle()+'，'+syncLabel()+'。近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。日常只刷新今天，查看历史日期或按住 Shift 点击刷新时会核对已加载的整个时段。可在 Orca 设置 → 插件 → Token Atlas 调整数据来源、刷新频率和状态栏。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
- dialogue('数据来源与更新','<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div><h3>如何更新？</h3><p>'+source+'</p><h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。记录方式表示数据来自本地会话、网关或导入文件。</p><h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消，排除网关本地拒绝。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p><h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含账号标识末六位，分享前请检查。</p>')
+ dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div><h3>如何更新？</h3><p>'+source+'</p><h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。记录方式表示数据来自本地会话、网关或导入文件。</p><h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消，排除网关本地拒绝。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p><h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含账号标识末六位，分享前请检查。</p>')
 }
 
 document.addEventListener('input',ev=>{
@@ -807,7 +858,7 @@ function toast(s){const t=$('#toast');clearTimeout(tm);t.hidden=false;t.textCont
 async function download(){
  if(!R.ids.length)return;
  toast('正在生成 CSV…');
- const sourceLabel=imported?'CSV':'Magpie',fields=[T,D,I,O,C,W,F,L,S,H,P,origins],dateStart=date(R.start),dateEnd=date(R.end-day);
+ const sourceLabel=imported?'CSV':H.native?'本地会话':'Magpie',fields=[T,D,I,O,C,W,F,L,S,H,P,origins],dateStart=date(R.start),dateEnd=date(R.end-day);
  const quote=v=>{let s=String(v);if(/^[=+@-]/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s};
  const pieces=['\ufeff时间 (UTC+8),Agent,来源,记录方式,模型,推理强度,Token 总量,新输入,缓存读取,缓存写入,输出,首字耗时 (ms),总耗时 (ms),状态,预估费用 (USD),计价来源\r\n'];
  const ids=R.ids.slice();
@@ -880,6 +931,16 @@ document.addEventListener('click',ev=>{
  if(!el){hidePop();return}
 
  const d=el.dataset;
+ if(d.act==='toggleReaders'){
+  const inputs=Array.from(el.closest('form').querySelectorAll('input')),value=inputs.some(i=>!i.checked);
+  for(const input of inputs)input.checked=value;
+  updateAccess();return
+ }
+ if(d.act==='readers'){
+  const f=$('#main #readerAccess');
+  if(f){f.querySelector('input').focus();return}
+  dialogue('管理本地来源',accessForm());updateAccess();return
+ }
  if(d.act==='history'){if(!R)st.preset=4;requestYear();return}
  if(d.act==='sync'){refreshLive(ev.shiftKey);return}
  if(d.menu){menu(el);return}

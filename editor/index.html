@@ -439,6 +439,20 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 @keyframes spinAtlas{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#sync.rotating svg{animation:none}}
 @media(max-width:1140px){.snapshot .time{display:none}}
+.onboarding{width:min(100%,540px);margin:clamp(5px,4vh,54px) auto;grid-column:1/-1;padding:clamp(18px,4vw,34px)}
+.onboarding h2{font-size:23px;letter-spacing:-.5px;margin:12px 0 6px}
+.localBadge{display:inline-flex;align-items:center;gap:6px;border-radius:8px;background:var(--purple-bg);color:var(--violet);font-size:12px;font-weight:620;padding:5px 9px}
+#readerAccess p{color:var(--muted);font-size:13px;line-height:1.7}
+#readerAccess .readers{margin:20px 0;display:grid;gap:8px}
+#readerAccess label{display:flex;padding:12px 15px;align-items:center;gap:12px;cursor:pointer;border:1px solid var(--line);border-radius:12px;transition:background .15s}
+#readerAccess label:hover{background:var(--soft)}
+#readerAccess label:has(input:checked){background:var(--purple-bg);border-color:color-mix(in srgb,var(--violet) 45%,var(--line))}
+#readerAccess input{accent-color:var(--violet);width:17px;height:17px;margin:0}
+#readerAccess b,#readerAccess small{display:block}
+#readerAccess small{font-size:12px;color:var(--muted);margin-top:2px}
+.grantFoot{display:flex;justify-content:space-between;gap:12px;align-items:center}
+#readerAccess .main{margin:0;width:auto;padding:0 20px;background:#6149df;color:white;border:0}
+#readerAccess [role=alert]{color:var(--bad)}
 </style>
 </head>
 <body>

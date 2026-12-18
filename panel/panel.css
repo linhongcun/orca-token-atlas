@@ -147,3 +147,19 @@ footer { flex:none; padding: 10px var(--pad) 12px; border-top:1px solid var(--ha
   footer { padding-block:5px }
   #open { min-height:28px }
 }
+
+#access{margin:0 0 12px;border:1px solid var(--hairline);border-radius:12px;background:var(--surface);padding:0 12px}
+#access summary{font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:34px}
+#access summary::after{content:'⌄';color:var(--accent);font-size:15px}
+#access[open] summary::after{transform:rotate(180deg)}
+#accessCount{font-size:11px;color:var(--faint);margin-left:auto;font-weight:400}
+#access p{font-size:11px;color:var(--faint);margin:0 0 10px}
+#readerList label{display:flex;cursor:pointer;align-items:center;gap:8px;border-top:1px solid var(--hairline);padding:9px 0}
+#readerList b,#readerList small{display:block}
+#readerList small{color:var(--faint);font-size:10.5px}
+#readerList input{accent-color:var(--accent);height:15px;width:15px;margin:0}
+.grant{display:flex;align-items:center;justify-content:space-between;margin:5px 0 12px;gap:6px}
+.grant button{padding:6px;font-size:12px;border-radius:7px;color:var(--accent)}
+#applyAccess{background:#6149df;color:white;padding-inline:10px}
+
+#applyAccess:disabled{opacity:.5}

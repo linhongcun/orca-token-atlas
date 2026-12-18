@@ -25,7 +25,7 @@ function sample(at=START,days=30,scope='all',count=1) {
 }
 function harness(t, config={}, at=START) {
   const panel=new Map(), commands=new Map(), listeners=new Set()
-  const host={opts:{...config},clock:at,scans:[],saved:new Map(),posted:[],bars:[],calls:[],logs:[],storage:new Map()}
+  const host={opts:{source:'all',...config},clock:at,scans:[],saved:new Map(),posted:[],bars:[],calls:[],logs:[],storage:new Map()}
   const add=map=>(id,fn)=>{assert(!map.has(id));map.set(id,fn);return {dispose:()=>map.delete(id)}}
   const orca={
     host:{async call(name,value){assert.equal(name,'statusBar.update');host.bars.push(structuredClone(value));return {ok:true}}},
@@ -369,4 +369,63 @@ test('Annual data round trips through the editor and its daily patch without los
   const tooLong=pack({...year,header:{...year.header,begin:BJ-365*DAY}})
   assert.throws(()=>unpack(tooLong))
   await assert.rejects(decodeBase64(tooLong.toString('base64')))
+})
+
+test('Native startup waits for consent; revocation cancels a live scan and clears the view',async t=>{
+  const h=harness(t,{source:undefined})
+  await h.launch();await h.settle()
+  assert.deepEqual((await h.state()).access.selected,[])
+  assert.deepEqual(h.history(),[])
+  assert.equal((await h.api('refresh')).ok,false)
+  assert.equal((await h.api('history')).ok,false)
+  for(const ids of [null,['other'],['codex','codex'],['../codex']]){
+    assert.equal((await h.api('access',{ids})).ok,false)
+  }
+  await h.tick(START+600)
+  assert.equal(h.scans.length,0)
+  const def=defer()
+  h.collect=()=>def.promise
+  assert.equal((await h.api('access',{ids:['codex','devin']})).ok,true)
+  assert.deepEqual(h.history(),[['native-3',30]])
+  assert.deepEqual((await h.summary()).access.selected,['devin','codex'])
+  assert.equal((await h.api('access',{ids:[]})).ok,true)
+  assert(h.scans[0].signal.aborted)
+  def.resolve(sample(h.clock));await turn();await h.settle()
+  assert.equal((await h.state()).parts,0)
+  assert(!h.saved.has('native-3'))
+  assert.deepEqual(h.storage.get('native-readers-v2'),[])
+})
+
+test('Native source selections and compatibility snapshots remain independent',async t=>{
+  const h=harness(t,{source:'native'})
+  h.storage.set('native-readers-v2',['devin','agy'])
+  h.saved.set('all',pack(sample()))
+  const legacy=h.saved.get('all')
+  await h.launch();await h.settle()
+  await h.api('access',{ids:['codex']});await h.settle()
+  assert.deepEqual(h.history(),[['native-5',30],['native-2',30]])
+  assert.strictEqual(legacy,h.saved.get('all'))
+  assert.deepEqual((await h.state()).access.selected,['codex'])
+  await h.configure({source:'magpie'});await h.settle()
+  assert.equal((await h.state()).access,null)
+  assert.equal((await h.api('access',{ids:['pi']})).ok,false)
+  await h.configure({source:'native'});await h.settle()
+  assert.equal((await h.state()).source,'native-2')
+})
+
+test('An incomplete native read cannot displace a complete snapshot',async t=>{
+  const h=harness(t,{source:'native'})
+  h.storage.set('native-readers-v2',['devin','codex'])
+  await h.launch();await h.settle()
+  const before=await h.state(),saved=h.saved.get('native-3')
+  h.collect=(scope,days)=>{
+    const next=sample(h.clock,days,'orca')
+    next.header.incomplete=true
+    return next
+  }
+  await h.tick(START+301)
+  assert.equal((await h.state()).version,before.version)
+  assert.match((await h.state()).error,/部分会话/)
+  assert.strictEqual(h.saved.get('native-3'),saved)
+  assert.deepEqual(h.history().slice(-2),[['native-3',1],['native-3',30]])
 })

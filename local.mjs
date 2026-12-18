@@ -6,6 +6,8 @@ import {mkdir,readFile,rename,writeFile,unlink,stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {promisify} from 'node:util';
+import * as zlib from 'node:zlib';
+import {nativeReaders} from './sources.mjs';
 import {unpack} from './usage.mjs';
 
 const run=promisify(execFile);
@@ -31,7 +33,7 @@ const sources=new Set(['all','orca','magpie']);
 export function localFiles(root=dir){
   const salt=randomBytes(32).toString('hex');
   const cache=scope=>{
-    if(!sources.has(scope))throw Error('source');
+    if(!sources.has(scope)&&!nativeReaders(scope))throw Error('source');
     return join(root,'usage-'+scope+'.gz');
   };
   return {
@@ -50,21 +52,27 @@ export function localFiles(root=dir){
       await writeFile(tmp,bytes,{mode:0o600,flag:'wx'});
       try{await rename(tmp,file)}catch(e){await unlink(tmp).catch(()=>{});throw e}
     },
-    async scan(scope,days,signal){
-      if(!sources.has(scope)||![1,30,365].includes(days))throw Error('invalid');
+    async scan(scope,days,signal,force=false){
+      const native=nativeReaders(scope);
+      if((!native&&!sources.has(scope))||![1,30,365].includes(days))throw Error('invalid');
       if(process.platform!=='darwin')throw Object.assign(new Error('platform'),{publicMessage:'此版本仅支持 macOS。'});
       if(!isAbsolute(profile))throw Object.assign(new Error('profile'),{publicMessage:'无法定位 Orca 数据目录。'});
       const args=['-I','-B',reader,'--days',String(days)];
+      if(native) {
+        args.push('--native',...native);
+        if(force)args.push('--force');
+      } else args.push('--legacy');
       if(scope==='orca')args.push('--no-magpie');
       if(scope==='magpie')args.push('--no-orca');
       try{
         const {stdout}=await run('/usr/bin/python3',args,{signal,timeout:days===365?600000:240000,maxBuffer:88*1024*1024,
-          encoding:'utf8',env:{...env,ATLAS_SESSION_SALT:salt,ORCA_USER_DATA_PATH:profile}});
+          encoding:'utf8',env:{...env,ATLAS_SESSION_SALT:salt,ORCA_USER_DATA_PATH:profile,
+            ATLAS_INDEX_DIR:root,ATLAS_NODE:typeof zlib.createZstdDecompress==='function'?process.execPath:''}});
         return unpack(Buffer.from(stdout,'base64'));
       }catch(e){
         const line=String(e.stderr||'').trim();
         const msg=e.code==='ENOENT'||/xcode-select|developer tools|xcrun:/i.test(line)?'请安装 Apple 命令行工具，确保系统 Python 3 可运行。':e.killed?'本次采集超时，请稍后重试。':
-            /^[\u4e00-\u9fffA-Za-z0-9 ，。·]{1,100}。$/u.test(line)?line:'无法读取本机用量，请确认 Magpie 已安装且可导出用量。';
+            /^[\u4e00-\u9fffA-Za-z0-9 ，。·]{1,100}。$/u.test(line)?line:'无法读取用量，请检查所选来源和权限。';
         throw Object.assign(new Error('scan'),{publicMessage:msg});
       }
     },

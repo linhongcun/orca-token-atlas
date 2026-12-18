@@ -1,6 +1,6 @@
 import {gzip, gzipSync, gunzipSync} from 'node:zlib';
 import {promisify} from 'node:util';
-import {PRICE_UNIT,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
+import {PRICE_UNIT,isSweQuote,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
 
 export const DAY=86400, UNKNOWN=0xffffffff, PART=512*1024;
 export const midnight=t=>Math.floor((t+28800)/DAY)*DAY-28800;
@@ -53,14 +53,15 @@ export function ratesFrom(value){
   return new Map(Array.isArray(value)?value.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&e[0].length<=512&&validRate(e[1])):[]);
 }
 function group(name){
-  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0};
+  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0};
 }
 function add(g,tokens,input,cache,price,origin,list){
   g.n++;g.tokens+=tokens;g.input+=input;g.cache+=cache;
   if(price===NO_PRICE)return;
   g.priced++;g.usd+=price;
   if(origin===1)g.manual++;
-  if(origin>=2){g.swe++;g.sweList+=list;g.sweUsd+=price}
+  if(origin>=8)g.standard++;
+  if(isSweQuote(origin)){g.swe++;g.sweList+=list;g.sweUsd+=price}
 }
 const ranked=m=>[...m.values()].sort((a,b)=>b.tokens-a.tokens||b.n-a.n);
 function named(groups,key){
@@ -99,6 +100,7 @@ function compact(n){
 }
 export function statusItem(summary,mode){
   const {at,busy,error,total:g,uncovered,interval}=summary;
+  if(summary.access&&!summary.access.selected.length)return {id:'today',text:'选择用量来源',visible:mode!=='off',tone:'neutral',tooltip:'在 Token Atlas 侧栏选择允许读取的工具'};
   const token=compact(g.tokens)+' Token';
   const fee=!g.priced&&g.n?'未计价':(g.usd>0&&g.usd<0.01?'<$0.01':'$'+g.usd.toFixed(2))+(g.n>g.priced?'+':'');
   let text=mode==='tokens'?token:mode==='cost'?fee:compact(g.tokens)+' · '+fee;

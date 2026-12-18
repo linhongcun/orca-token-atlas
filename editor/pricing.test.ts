@@ -32,3 +32,29 @@ test('Respect recorded zero, custom rates, provider, path, variants and unknown 
  for(const row of [{name:'SWE-2'},{name:'SWE-2.1 Ultrafast'},{effort:'ultrafast'},{agent:'Other'},{path:'Magpie 网关'},{write:5}])
    assert.equal(cost('list',row),NO_PRICE)
 })
+
+test('Local price cards distinguish listed, long context, custom, missing and recorded zero',()=>{
+ const models=['GPT-6.3 Astra','Gemini 4 Neon','GPT-6.3 Astra Fast','Claude Opus 5.5']
+ const header={n:6,native:['codex','agy','claude'],agents:['Codex'],dims:models.map(m=>[0,m,'','正常','本地会话'])}
+ const data=[
+  [0,0,2000,1000,270000,0,0,0,0,UNQUOTED],
+  [0,0,2001,1000,270000,0,0,0,0,UNQUOTED],
+  [0,1,1000000,1000000,1000000,0,0,0,0,UNQUOTED],
+  [0,2,10,10,10,0,0,0,0,UNQUOTED],
+  [0,1,10,10,10,0,0,0,0,0],
+  [0,3,1000000,1000000,1000000,1000000,0,0,0,UNQUOTED]
+ ]
+ const columns=data[0].map((_,i)=>Uint32Array.from(data,r=>r[i]))
+ const q=quoteRows(header,columns,new Map())
+ assert.equal(q.values[0],16400000)
+ assert.equal(q.values[1],30801600)
+ assert.equal(q.origins[1],9)
+ assert.equal(q.values[2],1815000000)
+ assert.equal(q.values[3],NO_PRICE)
+ assert.equal(q.values[4],0)
+ assert.equal(q.values[5],2920000000)
+ const changed=quoteRows(header,columns,new Map([['Gemini 4 Neon',[1e6,0,0,0]]]))
+ assert.equal(changed.values[2],PRICE_UNIT)
+ assert.equal(changed.values[4],0)
+ assert.equal(quoteRows({...header,native:undefined},columns,new Map()).values[0],NO_PRICE)
+})

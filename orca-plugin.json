@@ -3,8 +3,8 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "1.3.0",
-  "description": "在 Orca 查看近一年的 Token、请求、缓存命中率与预估费用。需要 macOS、Magpie 和系统 Python 3。可合并 Orca 托管的多个 Devin 账号。",
+  "version": "2.0.0",
+  "description": "本地读取 Devin、Codex、Antigravity CLI、Claude Code 和 Pi 的 Token 与预估费用，支持近一年查询和 Orca 托管账号。需要 macOS 和系统 Python 3。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
   "license": "MIT",
@@ -23,7 +23,7 @@
     "commands": [
       { "id": "atlas.overview", "title": "Token Atlas · 打开侧栏" },
       { "id": "atlas.dashboard", "title": "Token Atlas · 打开完整看板" },
-      { "id": "atlas.refresh", "title": "Token Atlas · 刷新近 30 天用量" }
+      { "id": "atlas.refresh", "title": "Token Atlas · 重新核对用量" }
     ],
     "statusBarItems": [
       { "id": "today", "text": "Token Atlas", "icon": "bar-chart-3", "tooltip": "查看今日 Token 和预估费用", "command": "atlas.overview" }
@@ -46,9 +46,9 @@
         "description": "默认读取近 30 天。点选近一年可扩展至 365 天。日常只更新今天，按住 Shift 点击刷新可重新核对历史。"
       },
       {
-        "key": "source", "type": "string", "title": "数据来源", "default":"all",
-        "enum": ["all","magpie","orca"], "enumLabels": ["Magpie 和 Orca 托管的 Devin","仅 Magpie 默认来源","仅 Orca 托管的 Devin"],
-        "description": "所有来源均需要安装 Magpie。读取 Orca 托管账号需在 Magpie 中允许读取 Devin 会话。切换来源后重新采集。"
+        "key": "source", "type": "string", "title": "数据来源", "default":"native",
+        "enum": ["native","all","magpie","orca"], "enumLabels": ["本地直读 · 无需 Magpie","兼容 · Magpie 和 Orca 托管的 Devin","兼容 · 仅 Magpie 默认来源","兼容 · Magpie 读取托管 Devin"],
+        "description": "本地直读时，在看板或侧栏选择允许读取的工具。兼容模式沿用旧版快照，刷新需要安装 Magpie。各模式分开统计。"
       },
       {
         "key":"bar","type":"string","title":"今日状态栏","default":"both",

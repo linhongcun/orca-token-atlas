@@ -72,6 +72,7 @@ export function mergeToday(full, today, patch) {
     sources:active.map(s => s.name), agents:active.map(s => s.agent),
     warnings:[...new Set([...a.warnings,...b.warnings])], dims:[], sessionKeys:['']
   }
+  if (b.native) header.native = b.native
   if (b.sourceKey) header.sourceKey = b.sourceKey
   const columns = Array.from({length:10}, () => new Uint32Array(n))
   const dimIds = new Map(), sessionIds = new Map()

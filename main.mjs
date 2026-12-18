@@ -4,14 +4,18 @@ import {mergeToday} from './merge.mjs';
 import {localFiles} from './local.mjs';
 import {quoteRows,sweModeOrDefault} from './editor/pricing.js';
 
-const defaults={interval:5,source:'all',bar:'both'};
-function settings(input){
+import {readers,selectedReaders,nativeKey} from './sources.mjs';
+
+const defaults={interval:5,source:'native',bar:'both'};
+function settings(input,selected){
+  const source=['magpie','orca','all'].includes(input.source)?input.source:nativeKey(selected);
   return {
     interval:[0,5,10,15,30,60].includes(input.interval)?input.interval:defaults.interval,
-    source:['magpie','orca','all'].includes(input.source)?input.source:defaults.source,
+    source,
     bar:['tokens','cost','both','off'].includes(input.bar)?input.bar:defaults.bar
   };
 }
+const grantKey='native-readers-v2';
 const rateKey='model-rates-v1';
 const modeKey='swe21-mode-v1';
 const uid=()=>randomBytes(12).toString('hex');
@@ -29,14 +33,16 @@ export function service(orca,files,clock=now){
   let cfg=defaults,rates=new Map(),cache=new Map(),data=null,snapshot=null,patch=null,version=uid(),revision=uid();
   let job=null,epoch=0,timer,stopped=false,next=Infinity,lastDay=midnight(clock()),error='',initializing=true;
   let pendingSettings=Promise.resolve(),saving=Promise.resolve();
-  let sweMode='list',quotes;
+  let sweMode='list',quotes,selected=[];
+  const needsAccess=()=>cfg.source==='native-0';
   const subscriptions=[];
   // A source is expanded only on demand. Its successful snapshot determines
   // the refresh window, so a failed expansion cannot change subsequent scans.
   const historyDays=()=>data && midnight(data.header.at)-data.header.begin===364*DAY?365:30;
   const historyReady=()=>historyDays()===365&&midnight(data.header.at)===midnight(clock());
   function progress(){
-    return {interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error,
+    return {access:cfg.source.startsWith('native-')?{readers,selected}:null,
+      interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error,
       historyReady:historyReady(),historyPending:job?.days===365||!!job?.expand,
       historyDays:historyDays(),earliest:data?.columns[0].at(-1)??0};
   }
@@ -63,7 +69,7 @@ export function service(orca,files,clock=now){
     patch=update&&update.bytes.length<bytes.length?update:null;
   }
   function schedule(){
-    next=cfg.interval?clock()+cfg.interval*60:Infinity;
+    next=cfg.interval&&!needsAccess()?clock()+cfg.interval*60:Infinity;
   }
   function history(){
     if(historyReady())return {ok:true};
@@ -74,7 +80,8 @@ export function service(orca,files,clock=now){
     }
     return start(true,365);
   }
-  function start(full,windowDays=historyDays()){
+  function start(full,windowDays=historyDays(),force=false){
+    if(needsAccess())return {ok:false,error:'请先选择要读取的本地来源。'};
     if(stopped||initializing||job)return {ok:false,error:'正在更新，请稍候。'};
     const key=epoch,scope=cfg.source,controller=new AbortController(),startedDay=midnight(clock());
     const current=()=>!stopped&&key===epoch&&!controller.signal.aborted;
@@ -85,12 +92,12 @@ export function service(orca,files,clock=now){
     schedule();announce();
     async function collect(){
       try{
-        let value=await files.scan(scope,controller.days,controller.signal),update=null;
+        let value=await files.scan(scope,controller.days,controller.signal,force),update=null;
         if(!current())return;
         if(partial){
           const n=value.header.n,remap={};
           try{
-            if(value.header.sourceKey!==data.header.sourceKey ||
+            if(data.header.incomplete||value.header.incomplete||value.header.sourceKey!==data.header.sourceKey ||
                JSON.stringify(value.header.warnings)!==JSON.stringify(data.header.warnings))throw Error('sources');
             value=mergeToday(data,value,remap);
           }catch{
@@ -100,6 +107,9 @@ export function service(orca,files,clock=now){
           if(controller.days===1&&current())update=makePatch(value,version,n,remap);
         }
         if(!current())return;
+        if(value.header.incomplete&&data&&!data.header.incomplete){
+          error='部分会话未能读取，请检查来源权限或稍后重试。';return;
+        }
         const span=controller.days===1?windowDays:controller.days;
         if(!value.header.n||midnight(value.header.at)!==midnight(clock())||
            value.header.begin!==midnight(value.header.at)-(span-1)*DAY)throw Error('incomplete');
@@ -107,7 +117,7 @@ export function service(orca,files,clock=now){
         if(!current())return;
         if(midnight(value.header.at)!==midnight(clock()))throw Error('rollover');
         error='';
-        try{await files.save(scope,bytes)}catch{error='已更新，本次快照未能写入本地缓存。'}
+        try{if(!value.header.incomplete)await files.save(scope,bytes)}catch{error='已更新，本次快照未能写入本地缓存。'}
         if(current())accept(value,bytes,update);
       }catch(e){
         if(current())error=e.publicMessage||(controller.days===365?'近一年用量读取失败，请重试。':'本次刷新失败，请稍后重试。');
@@ -131,17 +141,20 @@ export function service(orca,files,clock=now){
     const today=midnight(clock());
     if(today!==lastDay){
       lastDay=today;cache.clear();announce();
-      if(cfg.interval)next=clock();
+      if(cfg.interval&&!needsAccess())next=clock();
     }
     if(!job&&clock()>=next)start(false);
   }
   async function configure(initial=false){
-    const updated=settings(await orca.settings.get());
+    const updated=settings(await orca.settings.get(),selected);
     if(stopped)return;
     const prev=cfg;cfg=updated;
     if(initial||cfg.source!==prev.source){
       epoch++;initializing=true;error='';
       job?.abort();job=null;accept(null,null);announce();
+      if(needsAccess()){
+        initializing=false;next=Infinity;announce();return;
+      }
       try{
         const saved=await files.load(cfg.source);
         if(saved)accept(saved.data,saved.bytes);
@@ -157,6 +170,15 @@ export function service(orca,files,clock=now){
       }
       announce();
     }
+  }
+  async function grant({ids}={}){
+    if(!cfg.source.startsWith('native-')||!Array.isArray(ids))return {ok:false};
+    const choice=selectedReaders(ids);
+    if(choice.length!==ids.length)return {ok:false};
+    await orca.storage.set(grantKey,choice);
+    selected=choice;
+    await configure();
+    return {ok:true};
   }
   async function setRate({name,value}={}){
     if(typeof name!=='string'||!name||name.length>512||!(value===null||validRate(value)))return {ok:false};
@@ -184,6 +206,8 @@ export function service(orca,files,clock=now){
     catch{orca.log('自定义单价读取失败')}
     try{sweMode=sweModeOrDefault(await orca.storage.get(modeKey))}
     catch{orca.log('SWE-2.1 计价方式读取失败')}
+    try{selected=selectedReaders(await orca.storage.get(grantKey))}
+    catch{orca.log('本地来源读取失败，等待重新选择')}
     await configure(true);
     if(stopped)return;
     subscriptions.push(orca.settings.onDidChange(()=>{
@@ -203,7 +227,12 @@ export function service(orca,files,clock=now){
     }));
     handle('summary',p=>summary(['7d','30d','365d','yesterday'].includes(p.range)?p.range:'today'));
     handle('history',history);
-    handle('refresh',p=>p.full===true&&p.days===365?start(true,365):start(p.full===true));
+    handle('access',p=>{
+      const operation=pendingSettings.then(()=>grant(p));
+      pendingSettings=operation.catch(()=>{});
+      return operation.catch(()=>({ok:false}));
+    });
+    handle('refresh',p=>p.full===true&&p.days===365?start(true,365,p.force===true):start(p.full===true,historyDays(),p.force===true));
     handle('open',()=>open('dashboard'));
     handle('state',state);
     handle('part',({version:id,index,base})=>{
@@ -219,7 +248,7 @@ export function service(orca,files,clock=now){
     }));
     command('atlas.overview',()=>open('usage'));
     command('atlas.dashboard',()=>open('dashboard'));
-    command('atlas.refresh',()=>start(true));
+    command('atlas.refresh',()=>start(true,historyDays(),true));
     return ready;
   }
   async function stop(){
