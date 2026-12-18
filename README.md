@@ -3,7 +3,7 @@
   <h1>Token Atlas for Orca</h1>
   <p>在 Orca 里按 Bot 和模型查看 Token 用量、预估费用与请求明细。</p>
   <p><strong>macOS</strong> · 本地直读 · 无需 Magpie · 最长可查 365 天</p>
-  <p><a href="#安装">安装</a> · <a href="#按-bot-查看用量">Bot 排行</a> · <a href="#费用怎么算">模型费用</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="https://github.com/linhongcun/orca-token-atlas/releases/latest">最新版本</a></p>
+  <p><a href="https://orca.dev/plugins/linhongcun/orca-token-atlas">Orca 插件目录</a> · <a href="#安装">安装</a> · <a href="#按-bot-查看用量">Bot 排行</a> · <a href="#查询近一年">年度趋势</a> · <a href="#费用怎么算">模型费用</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="https://github.com/linhongcun/orca-token-atlas/releases/latest">最新版本</a></p>
 </div>
 
 <picture>
@@ -12,7 +12,7 @@
 </picture>
 
 <p align="center">
-  <a href="docs/screenshots/overview-light.png">浅色看板</a> · <a href="docs/screenshots/overview-dark.png">深色看板</a> · 本页截图均为 v2.3.0 界面，使用模拟数据
+  <a href="docs/screenshots/overview-light.png">浅色看板</a> · <a href="docs/screenshots/overview-dark.png">深色看板</a> · 所有截图均使用模拟数据
 </p>
 
 Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude Code 和 Pi** 本地会话，包括 Orca 托管的 Devin 账号。无需切换账号或改动现有的自动切换策略。
@@ -33,9 +33,9 @@ Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude 
 
 ## 安装
 
-需要 macOS、[Orca 桌面版](https://www.onorca.dev/) **1.4.313 或更高版本**和系统 **Python 3.9 或更高版本**。Orca 应安装到 `/Applications/Orca.app`。可运行 `/usr/bin/python3 --version` 检查 Python，若系统提示缺少开发工具，请先安装 Apple 命令行工具。无需安装 pip 或 npm 包。
+需要 macOS、[Orca 桌面版](https://orca.dev/) **1.4.313 或更高版本**和系统 **Python 3.9 或更高版本**。Orca 应安装到 `/Applications/Orca.app`。可运行 `/usr/bin/python3 --version` 检查 Python，若系统提示缺少开发工具，请先安装 Apple 命令行工具。无需安装 pip 或 npm 包。
 
-1. 在 Orca 打开 **设置 → 插件 → 添加插件 → 从 Git URL 安装**，粘贴仓库地址。
+1. 打开 [Token Atlas 社区插件页](https://orca.dev/plugins/linhongcun/orca-token-atlas)，点击 **Open in Orca**。如果目录仍显示旧版，也可以在 Orca 打开 **设置 → 插件 → 添加插件 → 从 Git URL 安装**，粘贴仓库地址。
 
    ```text
    https://github.com/linhongcun/orca-token-atlas
@@ -56,7 +56,7 @@ Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude 
 <details>
 <summary>通过命令行或 ZIP 安装</summary>
 
-使用 [Orca CLI](https://api.onorca.dev/docs/plugins/overview) 安装最新发布版。
+使用 [Orca CLI](https://orca.dev/docs/plugins/overview) 安装最新发布版。
 
 ```sh
 orca plugin install linhongcun/orca-token-atlas --json
@@ -72,7 +72,9 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 ### 升级到 v2.3
 
-通过 GitHub 安装的用户可在 **设置 → 插件** 中检查更新，或运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
+已安装的用户请在 **设置 → 插件** 中检查更新。通过 GitHub 安装的用户也可运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
+
+v2.3.1 更新了 Orca 目录的封面、截图和使用说明。与 v2.3.0 相比，统计逻辑和权限保持不变。
 
 v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Magpie 兼容模式。插件设置只保留「自动刷新」和「今日状态栏」。
 
@@ -90,6 +92,15 @@ v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Ma
 - **全部 Bot** 包含全局请求。选择「仅看 Bot」可排除未归属的请求，也可只选一个 Bot。导出 CSV 会保留筛选范围并附上 Bot 名称。
 - **未归属**包括普通会话、缺少关联信息或归属有冲突的请求。上图中这部分用量占 9.1%。插件不会根据模型、目录或共用账号猜测归属。
 - **看不到 Bot 用量页时**，请先启用本地来源并完成刷新。检测到 Orca Bot 后才会显示该页。统计范围包括本机 Bot 的直接会话和有明确派工关系的会话。远程会话、已删除的 Bot 和较早的记录可能缺少关联。Bot 改名后，历史记录按当前名称展示。
+
+<details>
+<summary>查看单次请求 · 研发助手的 99,144 Token 是怎么组成的？</summary>
+
+在「请求明细」里打开一条记录。这次 SWE-2.1 请求包含 4,923 个新输入、91,837 个缓存读取和 2,384 个输出 Token。三项的单价不同，详情顶部显示按标准价折算的预估费用。
+
+![深色请求详情，显示研发助手通过 Devin 使用 SWE-2.1 的预估费用、Token 构成、缓存命中率和耗时](docs/screenshots/detail-dark.png)
+
+</details>
 
 ## 数据来源
 
@@ -112,6 +123,13 @@ v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Ma
 首次查询会读取已授权工具在本机保留的历史记录。30 天内没有调用时也可以从空白页选择「查询近一年」。加载期间可先查看今天。完成后，点击月份可查看对应请求，按模型或来源筛选后也可以导出 CSV。完整看板的 31 至 90 天趋势按自然周汇总，超过 90 天按自然月汇总，首尾只计算选中部分。跨年时可能有 13 个自然月。
 
 可查范围取决于本机仍保留的记录。看板会标出最早可用记录的日期，无法补回上游已清除的记录。若超出单份快照容量，可在「本地来源」里减少勾选的工具。单次 CSV 导出上限为 64 MiB，大范围可分段导出。
+
+<details>
+<summary>查看年度趋势 · 按月份和模型拆分最近 365 天的用量</summary>
+
+![浅色近一年看板，按自然月显示各模型的 Token 用量，首尾两个月仅覆盖选定日期](docs/screenshots/year-light.png)
+
+</details>
 
 ### 刷新规则
 
