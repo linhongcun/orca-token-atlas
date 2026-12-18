@@ -1,8 +1,48 @@
 import { assert, test } from 'orca/testing'
-import { daySpan, trendTimeline } from './trend.js'
+import { calendarLayout, daySpan, trendTimeline } from './trend.js'
 
 const day=86400
 const midnight=(s:string)=>Date.parse(s+'T00:00:00+08:00')/1000
+
+test('Heatmap preserves all 365 Beijing dates, including the first partial week and leap day',()=>{
+  const start=midnight('2023-12-20'),end=midnight('2024-12-19')
+  const {columns,strips}=calendarLayout(start,end)
+  assert.equal(columns,53)
+  assert.equal(strips.length,1)
+  const {months,cells}=strips[0]
+  assert.equal(cells.length,365)
+  assert.deepEqual(cells[0],{i:0,t:start,column:0,row:2})
+  assert.deepEqual(cells[364],{i:364,t:end-day,column:52,row:2})
+  assert.equal(cells.find(c=>c.t===midnight('2024-02-29'))!.row,3)
+  assert.equal(months.find(m=>m.month===1)!.column,2)
+  for(const [i,cell] of cells.entries()){
+    assert.equal(cell.t,start+i*day)
+    assert.equal(cell.column*7+cell.row,i+2)
+  }
+})
+
+test('A compact calendar wraps complete weeks without dropping or duplicating dates',()=>{
+  for(let dow=0;dow<7;dow++){
+    const start=midnight('2026-12-14')+dow*day
+    for(const count of [91,182,210,364,365]){
+      const {columns,strips}=calendarLayout(start,start+count*day,27)
+      assert.ok(columns<=27)
+      const cells=strips.flatMap(s=>s.cells)
+      assert.equal(cells.length,count)
+      for(const [i,cell] of cells.entries()){
+        assert.equal(cell.t,start+i*day)
+        assert.equal(cell.row,(dow+i)%7)
+        assert.equal(cell.column,Math.floor((dow+i)/7)%columns)
+      }
+      for(const {months} of strips){
+        for(const [i,m] of months.entries()){
+          assert.ok(m.column>=0&&m.column+3<=columns)
+          if(i)assert.ok(m.column-months[i-1].column>=3)
+        }
+      }
+    }
+  }
+})
 
 test('A rolling year covers every Beijing date exactly once, including leap day',()=>{
   const start=midnight('2023-12-20'), end=start+365*day

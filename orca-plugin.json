@@ -3,7 +3,7 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "按 Orca Bot、模型和来源对比 Token 用量与预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
@@ -35,8 +35,8 @@
     },
     {
       "path": "docs/screenshots/year-light.png",
-      "alt": "近一年用量概览，按自然月堆叠显示各个模型的 Token 用量",
-      "caption": "查看最近 365 天的月度变化，点击月份可继续查明细。"
+      "alt": "近一年用量概览，上方按月展示各模型的用量，下方的调用热力图按日展示完整的 365 天",
+      "caption": "从月度趋势找到高峰，再点击热力图中的某一天查看请求明细。"
     }
   ],
   "license": "MIT",

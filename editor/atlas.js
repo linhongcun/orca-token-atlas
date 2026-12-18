@@ -2,7 +2,7 @@
 import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
 import {appearanceController} from './appearance.js';
 import {botIndex} from './bots.js';
-import {trendTimeline,daySpan} from './trend.js';
+import {trendTimeline,daySpan,calendarLayout} from './trend.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
  bot:'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 7V3H9M8.5 12v3m7-3v3M1 12v4m22-4v4',
@@ -515,8 +515,9 @@ function scope(){
  const indexes=H.dims.map(([s,m,,,route],d)=>({source:s,agent:agentIdx[s],route:routes.indexOf(route),model:modelIDs[m],bot:bots.byDim[d]}));
  const a=sum(),by={source:H.sources.map(sum),model:models.map(sum),agent:agents.map(sum),route:routes.map(sum),bot:bots.names.map(sum)};
  const bins=ranges.map(({start,end})=>({start,end,total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
- const heatMissing=Array.from({length:Math.min(7,days)},()=>Array(24).fill(0)),heatCount=heatMissing.map(row=>row.slice());
- const heat=Array.from({length:Math.min(7,days)},()=>Array(24).fill(0)),ids=[],sessions=new Set();
+ const calendar=period==='month';
+ const heat=Array.from({length:calendar?0:Math.min(7,days)},()=>Array(24).fill(0));
+ const heatMissing=heat.map(row=>row.slice()),heatCount=heat.map(row=>row.slice()),ids=[],sessions=new Set();
  let min=st.bucket?Math.max(start,st.bucket[0]):start,max=st.bucket?Math.min(st.bucket[1],end):end;
  for(let i=0;i<N;i++){
   let ts=T[i];if(ts>=max)continue;if(ts<min)break;if(!ok[D[i]])continue;
@@ -526,12 +527,15 @@ function scope(){
   add(dayList[di],i,total);if(S[i])sessions.add(S[i]);ids.push(i);
   const val=st.metric===0?total:st.metric===1?1:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[byDay?byDay[di]:Math.floor(off/secs)];
   b.count++;b.total+=val;b.values[key]=(b.values[key]||0)+val;
-  const hd=days>7?(Math.floor((start+offset)/day)+di+3)%7:di,hh=Math.floor(off/hr)%24;
-  heat[hd][hh]+=val;
-  heatCount[hd][hh]++;
+  if(!calendar){
+   const hd=days>7?(Math.floor((start+offset)/day)+di+3)%7:di,hh=Math.floor(off/hr)%24;
+   heat[hd][hh]+=val;
+   heatCount[hd][hh]++;
+   if(costMode()&&P[i]===NA)heatMissing[hd][hh]++;
+  }
   if(costMode()){
     b.counts[key]=(b.counts[key]||0)+1;
-    if(P[i]===NA){b.missing++;b.gaps[key]=(b.gaps[key]||0)+1;heatMissing[hd][hh]++}
+    if(P[i]===NA){b.missing++;b.gaps[key]=(b.gaps[key]||0)+1}
   }
  }
  const metric=['t','n','usd'][st.metric];
@@ -545,7 +549,7 @@ function scope(){
   const c=choices.map(i=>colors[i]).find(c=>!top.some(k=>k.c===c));
   keys=[...top,{i:-1,g:other,v:other[metric],name:'其他',c}];
  }
- return{a,by,bins,dayList,heat,heatMissing,heatCount,ids,days,secs,period,start,end,sessions:sessions.size,keys,list,metric,kind,agentList:ranked('agent'),sourceList:ranked('source')};
+ return{a,by,bins,dayList,calendar,heat,heatMissing,heatCount,ids,days,secs,period,start,end,sessions:sessions.size,keys,list,metric,kind,agentList:ranked('agent'),sourceList:ranked('source')};
 }
 
 function botName(key){
@@ -663,7 +667,8 @@ function render(){
  let content;
  if(uncovered)content=noCoverage();
  else if(st.view===2)content=details();
- else if(st.view===0)content='<section class="summaryCard" aria-label="用量概览">'+kpis()+pricingNote+'</section>'+charts()+'<div class="split lower">'+agentPanel()+heatPanel()+'</div>';
+ else if(st.view===0)content='<section class="summaryCard" aria-label="用量概览">'+kpis()+pricingNote+'</section>'+charts()+
+  (R.calendar?'<div class="split calendarRow">'+calendarPanel()+agentPanel():'<div class="split lower">'+agentPanel()+heatPanel())+'</div>';
  else content=comparison()+charts()+daily();
  $('#main').innerHTML=msg+chips+(uncovered?'':chosen.note)+content;
  if(st.view!==2){ribbons();drawChart()}
@@ -843,17 +848,58 @@ function comparison(){
 }
 
 const week=['周一','周二','周三','周四','周五','周六','周日'];
+const heatColors=Array.from({length:6},(_,i)=>'var(--heat-'+i+')');
+const heatTint=(v,high)=>heatColors[v?Math.ceil(Math.sqrt(v/high)*5):0];
+const heatScale=()=>'<div class="scale">少'+heatColors.map(c=>'<i style="background:'+c+'"></i>').join('')+'多</div>';
+const narrowCalendar=matchMedia('(max-width:660px)');
+function dayValue(g,t){
+ if(t>H.at)return '尚未采集';
+ if(!g.n)return N&&t+day<=T[N-1]?'无可用记录':'无请求';
+ return costMode()?totalCost(g):metricText(g[R.metric]);
+}
+function calendarGrid(){
+ const {columns,strips}=calendarLayout(R.start,R.end,narrowCalendar.matches?27:53);
+ const high=Math.max(...R.dayList.map(g=>g[R.metric]));
+ const active=R.dayList.findLastIndex(g=>g.n);
+ const labels=week.map((name,i)=>i%2?'':'<span class="weekday" style="grid-row:'+(i+2)+'">'+name+'</span>').join('');
+ return strips.map(({months,cells})=>{
+  const axis=months.map(({column,month})=>'<span class="month" style="grid-column:'+(column+2)+' / span 3">'+month+'月</span>').join('');
+  const body=cells.map(({i,t,column,row})=>{
+   const g=R.dayList[i],v=g[R.metric];
+   const state=t>H.at?'future':costMode()&&g.n&&!g.priced?'noPrice':g.n&&!v?'zero':'';
+   const label=date(t)+' '+week[row]+'，'+dayValue(g,t);
+   return '<button class="cell '+state+'" data-heat-day="'+t+'" data-value="'+v+'" data-count="'+g.n+
+    '" tabindex="'+(i===(active<0?R.days-1:active)?0:-1)+'" aria-label="'+label+
+    '" style="grid-area:'+(row+2)+' / '+(column+2)+';--tint:'+heatTint(v,high)+'"></button>';
+  }).join('');
+  return '<div class="calendarStrip" style="--weeks:'+columns+'">'+labels+axis+body+'</div>';
+ }).join('');
+}
+function calendarPanel(){
+ const active=R.dayList.filter(g=>g.n).length;
+ const peak=R.dayList.reduce((best,g,i)=>g[R.metric]>R.dayList[best][R.metric]?i:best,0);
+ const high=R.dayList[peak][R.metric];
+ const summary=high?' · 峰值 <b>'+md(R.start+peak*day)+'</b> '+(costMode()?totalCost(R.dayList[peak],true):metricText(high,true)):'';
+ return '<section class="panel heatPanel annual"><div class="hd"><div class="group"><h2>调用热力图</h2><span class="muted">按日 · '+metrics[st.metric][0]+'</span></div>'+
+  '<span class="muted">'+daySpan(R.start,R.end)+'</span></div>'+
+  '<div class="calendarGrid" role="group" aria-label="每日用量，使用方向键选择日期，按回车查看请求">'+calendarGrid()+'</div>'+
+  '<div class="calendarFoot"><span>活跃 <b>'+active+'</b> / '+R.days+' 天'+summary+'</span>'+heatScale()+'</div></section>';
+}
+narrowCalendar.addEventListener('change',()=>{
+ const grid=$('.calendarGrid');
+ if(grid&&R?.calendar)grid.innerHTML=calendarGrid();
+});
 function heatName(row){return R.days<=7?md(R.start+row*day):week[row]}
 function heatPanel(){
- const high=Math.max(1,...R.heat.flat()),paint=Array.from({length:6},(_,i)=>'var(--heat-'+i+')');
+ const high=Math.max(1,...R.heat.flat());
  let peak='';
  if(R.days<5&&R.a[R.metric]){
   const ix=R.heat.flat().indexOf(high),h=ix%24;
   peak='<div class="peak"><div><small>高峰时段</small><b>'+(R.days>1?md(R.start+Math.floor(ix/24)*day)+' ':'')+pad(h)+':00 – '+pad(h+1)+':00</b></div><div><small>占当前用量 '+pct(high,R.a[R.metric])+'</small><b class="value">'+metricText(high,true)+'</b></div></div>';
  }
- const cells=R.heat.map((row,j)=>'<span class="axis">'+heatName(j)+'</span>'+row.map((v,i)=>'<button class="cell '+(costMode()&&R.heatMissing[j][i]===R.heatCount[j][i]&&R.heatCount[j][i]?'noPrice ':'')+(R.days<=7&&R.start+j*day+i*hr>H.at?'future':'')+'" data-cell="'+j+','+i+'" style="--tint:'+paint[v?Math.ceil(Math.sqrt(v/high)*5):0]+'" aria-label="'+heatName(j)+' '+i+' 点，'+heatText(j,i)+'"></button>').join('')).join('');
+ const cells=R.heat.map((row,j)=>'<span class="axis">'+heatName(j)+'</span>'+row.map((v,i)=>'<button class="cell '+(costMode()&&R.heatMissing[j][i]===R.heatCount[j][i]&&R.heatCount[j][i]?'noPrice ':'')+(R.days<=7&&R.start+j*day+i*hr>H.at?'future':'')+'" data-cell="'+j+','+i+'" style="--tint:'+heatTint(v,high)+'" aria-label="'+heatName(j)+' '+i+' 点，'+heatText(j,i)+'"></button>').join('')).join('');
  let axes='<span></span>'+Array.from({length:8},(_,i)=>'<span class="axis ax">'+pad(i*3)+'</span>').join('');
- return '<section class="panel heatPanel"><div class="hd"><h2>调用热力图</h2><span class="muted">'+(R.days<=7?'按小时':'按星期和小时累计')+' · '+(metrics[st.metric][0])+'</span></div>'+peak+'<div class="heat '+(R.days<5?'compact':'')+'">'+cells+axes+'</div><div class="scale">少'+paint.map(c=>'<i style="background:'+c+'"></i>').join('')+'多</div></section>';
+ return '<section class="panel heatPanel"><div class="hd"><h2>调用热力图</h2><span class="muted">'+(R.days<=7?'按小时':'按星期和小时累计')+' · '+(metrics[st.metric][0])+'</span></div>'+peak+'<div class="heat '+(R.days<5?'compact':'')+'">'+cells+axes+'</div>'+heatScale()+'</section>';
 }
 function daily(){
  let rows=R.dayList.map((g,i)=>R.start+i*day>H.at?'<tr><td class="left">'+date(R.start+i*day)+'</td><td colspan="10" class="muted">尚未采集</td></tr>': '<tr><td class="left">'+date(R.start+i*day)+'</td><td>'+full(g.n)+'</td>'+costCell(g)+'<td>'+full(g.i)+'</td><td>'+full(g.c)+'</td><td>'+full(g.w)+'</td><td>'+full(g.o)+'</td><td><strong>'+full(g.t)+'</strong></td><td>'+pct(g.c,g.c+g.i+g.w,2)+'</td><td>'+elapsed(g.f/g.fc)+'</td><td><button data-day="'+(i+st.from)+'">明细 '+icon('next')+'</button></td></tr>').reverse().join('');
@@ -1006,6 +1052,13 @@ function tipFor(el,x,y){
   tooltip('<div class="tt">'+time+'</div><div class="big">'+(costMode()?(b.missing&&b.missing===b.count?'未计价':dollarsFor(b.total)+(b.missing?'+':'')):metricText(b.total))+'</div>'+R.keys.map(k=>'<div class="row">'+dot(k.c)+esc(k.name)+'<b>'+(costMode()?priceAt(b,k):full(binValue(b,k)))+'</b></div>').join(''),x,y)
  }else if(d.help){
   tooltip(d.help.split('｜').map(s=>'<div>'+esc(s)+'</div>').join(''),x,y)
+ }else if(d.heatDay){
+  const t=+d.heatDay,g=R.dayList[(t-R.start)/day];
+  const values=[full(g.t),full(g.n),totalCost(g)];
+  const detail=g.n?values.map((v,i)=>i===st.metric?'':'<div class="row">'+metrics[i][0]+'<b>'+v+'</b></div>').join('')+
+   (missing(g)?'<div class="row">'+full(missing(g))+' 次未计价</div>':''):'';
+  tooltip('<div class="tt">'+date(t)+' · '+week[(new Date((t+offset)*1000).getUTCDay()+6)%7]+'</div>'+
+   '<div class="big">'+dayValue(g,t)+'</div>'+detail,x,y);
  }else if(d.cell){
   let [j,i]=d.cell.split(',').map(Number);tooltip('<div class="tt">'+heatName(j)+' · '+pad(i)+':00 – '+pad(i+1)+':00</div><div class="big">'+heatText(j,i)+'</div>',x,y)
  }else if(d.slice!==undefined){let k=R.keys[d.slice];tooltip('<div class="tt">'+esc(k.name)+'</div><div class="big">'+(costMode()?totalCost(k.g):metricText(k.v))+'</div>'+pct(k.v,R.a[R.metric],2),x,y)}
@@ -1028,11 +1081,22 @@ document.addEventListener('pointerover',ev=>highlightSeries(ev.target));
 document.addEventListener('focusin',ev=>highlightSeries(ev.target));
 document.addEventListener('focusout',ev=>{if(!ev.relatedTarget)highlightSeries(null)});
 document.addEventListener('pointerleave',()=>highlightSeries(null));
-const tips='[data-bin],[data-help],[data-cell],[data-slice]';
+const tips='[data-bin],[data-help],[data-cell],[data-heat-day],[data-slice]';
 document.addEventListener('pointermove',ev=>{let el=ev.target.closest(tips);if(el)tipFor(el,ev.clientX,ev.clientY);else if($('#tip').firstChild)hideTip()});
 document.addEventListener('focusin',ev=>{let el=ev.target.closest(tips);if(el&&el.matches(':focus-visible')){let a=el.getBoundingClientRect();tipFor(el,a.left,a.top)}else hideTip()});
 document.addEventListener('keydown',ev=>{
  if(ev.key==='Escape'){hidePop();hideTip()}
+ else if(ev.target.matches('[data-heat-day]')){
+  const t=+ev.target.dataset.heatDay;
+  const dest={ArrowUp:t-day,ArrowDown:t+day,ArrowLeft:t-7*day,ArrowRight:t+7*day,Home:R.start,End:R.end-day}[ev.key];
+  if(dest===undefined)return;
+  ev.preventDefault();
+  const next=$('[data-heat-day="'+dest+'"]');
+  if(next){
+   $('.calendarGrid [tabindex="0"]').tabIndex=-1;
+   next.tabIndex=0;next.focus();
+  }
+ }
  else if(ev.key==='ArrowDown'&&ev.target.matches('[data-menu]')){ev.preventDefault();if(ev.target.getAttribute('aria-expanded')!=='true')menu(ev.target);$('#popover button')?.focus()}
  else if((ev.key==='ArrowDown'||ev.key==='ArrowUp')&&ev.target.closest('#popover')){ev.preventDefault();let bs=$$('#popover button:not([hidden])');bs[(bs.indexOf(ev.target)+(ev.key==='ArrowDown'?1:-1)+bs.length)%bs.length]?.focus()}
  else if((ev.key==='Enter'||ev.key===' ')&&ev.target.hasAttribute('data-bin')){ev.preventDefault();ev.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}
@@ -1112,6 +1176,11 @@ document.addEventListener('click',ev=>{
  if(d.metric!==undefined){update({metric:+d.metric,agSort:null});return}
  if(d.mode!==undefined){update({mode:+d.mode});return}
  if(d.bin!==undefined){const b=R.bins[+d.bin];if(b.count)drill([b.start,b.end]);else toast('该时段没有记录');return}
+ if(d.heatDay){
+  const t=+d.heatDay,g=R.dayList[(t-R.start)/day];
+  if(g.n)drill([t,t+day]);else toast(date(t)+' · '+dayValue(g,t));
+  return
+ }
  if(d.cell){
   let [j,h]=d.cell.split(',').map(Number);
   if(R.days<=7){const t=R.start+j*day+h*hr;if(R.heat[j][h]||R.ids.some(i=>T[i]>=t&&T[i]<t+hr))drill([t,t+hr]);else toast('该时段没有记录');return}

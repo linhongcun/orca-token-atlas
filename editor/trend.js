@@ -31,3 +31,31 @@ export function daySpan(start,end){
   const dayLabel=t=>new Date((t+zone)*1000).toISOString().slice(0,10);
   return end===start+day?dayLabel(start):dayLabel(start)+' – '+dayLabel(end-day);
 }
+
+// Use Monday-aligned columns, with no cells outside the selected Beijing dates.
+// On narrow screens wrap whole weeks, keeping the same column width on each row.
+export function calendarLayout(start,end,limit=53){
+  const weekday=(new Date((start+zone)*1000).getUTCDay()+6)%7;
+  const days=(end-start)/day;
+  const weeks=Math.ceil((weekday+days)/7);
+  const columns=Math.ceil(weeks/Math.ceil(weeks/limit));
+  const strips=[];
+  for(let i=0;i<days;i++){
+    const t=start+i*day, slot=weekday+i;
+    const column=Math.floor(slot/7)%columns, row=slot%7;
+    if(!i||(!column&&!row))strips.push({months:[],cells:[]});
+    const {months,cells}=strips[strips.length-1];
+    const local=new Date((t+zone)*1000);
+    if(!cells.length||local.getUTCDate()===1){
+      // Reserve space for the label even when the month starts in the last week.
+      const x=Math.max(0,Math.min(column,columns-3));
+      // When the edge is too short for two labels, keep the full month.
+      if(months.length&&column<3)months.pop();
+      if(!months.length||x-months[months.length-1].column>=3){
+        months.push({column:x,month:local.getUTCMonth()+1});
+      }
+    }
+    cells.push({i,t,column,row});
+  }
+  return {columns,strips};
+}
