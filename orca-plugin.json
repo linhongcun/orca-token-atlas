@@ -3,7 +3,7 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "本地读取 Devin、Codex、Antigravity CLI、Claude Code 和 Pi 的 Token 与预估费用，支持近一年查询和 Orca 托管账号。需要 macOS 和系统 Python 3。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",

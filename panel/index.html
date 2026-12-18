@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Token Atlas · 用量概览</title>
   <link rel="stylesheet" href="./panel.css">
 </head>
@@ -32,7 +33,11 @@
       <p>日期和时间以北京时间为准。</p>
     </aside>
     <details id="access" hidden>
-      <summary>本地来源 <span id="accessCount"></span></summary>
+      <summary>
+        <svg class="device" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10H4V6a1 1 0 0 1 1-1M2 19h20"/></svg>
+        本地来源 <span id="accessCount"></span>
+        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m2 5 6 6 6-6"/></svg>
+      </summary>
       <p>选择允许读取的工具。仅在本机统计用量，索引不保存对话正文。</p>
       <form id="readerForm">
         <div id="readerList"></div>
@@ -59,10 +64,22 @@
       <section aria-label="用量概览" class="hero">
         <svg id="waves" aria-hidden="true" viewBox="0 0 400 64" preserveAspectRatio="none"></svg>
         <div class="hero-totals">
-          <div><span>Token 总量</span><strong id="tokens"></strong></div>
-          <div><span>预估费用 · USD</span><strong id="cost"></strong></div>
-          <div><span>请求次数</span><b id="requests"></b></div>
-          <div><span>缓存命中率</span><b id="cache"></b></div>
+          <div>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>Token 总量</span>
+            <strong id="tokens"></strong>
+          </div>
+          <div>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M15 8.5c-.55-.7-1.65-1-3-1-3.8 0-4.1 4-.1 4.5 4.1.5 3.7 4.5.1 4.5-1.5 0-2.65-.45-3.4-1.35M12 5.7v12.6"/></svg>预估费用<small>USD</small></span>
+            <strong id="cost"></strong>
+          </div>
+          <div>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5L10 3l4 18 3-9h5"/></svg>请求次数</span>
+            <b id="requests"></b>
+          </div>
+          <div>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8.5 8.5 0 0 0-14.5-3L3 9m0-5v5h5m-4 6a8.5 8.5 0 0 0 14.5 3l2.5-3m0 5v-5h-5M9.5 12l1.6 1.6 3.4-3.4"/></svg>缓存命中率</span>
+            <b id="cache"></b>
+          </div>
         </div>
         <div id="coverage"></div>
       </section>

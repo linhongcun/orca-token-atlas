@@ -213,6 +213,67 @@ test('Manual rates persist, only price missing rows and revert; invalid/write-fa
   assert(!(await h.api('rate',{name:'GPT',value:null})).ok)
   assert.equal((await h.state()).rates.length,1)
 })
+test('Appearance follows Orca by default and persists without changing the usage snapshot',async t=>{
+  const h=harness(t)
+  await h.launch();await h.settle()
+  const before=await h.state(),summary=await h.summary(),posts=h.posted.length
+  assert.equal(before.appearance,'auto')
+  assert.equal(summary.appearance,'auto')
+  assert.deepEqual(await h.api('appearance',{}),{ok:true,appearance:'auto'})
+  assert.equal(h.storage.size,0)
+  for(const mode of ['dark','light','auto']){
+    assert.deepEqual(await h.api('appearance',{mode}),{ok:true,appearance:mode})
+    assert.equal(h.storage.get('appearance-v1'),mode)
+    assert.deepEqual(await h.state(),{...before,appearance:mode})
+    assert.deepEqual(await h.summary(),{...summary,appearance:mode})
+  }
+  assert.deepEqual(h.posted.slice(posts).map(m=>m.appearance),['dark','light','auto'])
+  assert(h.posted.slice(posts).every(m=>m.appearanceOnly))
+  assert.deepEqual(h.history(),[['all',30]])
+})
+test('Appearance loads before the first view and safely defaults on unavailable or invalid preferences',async t=>{
+  for(const saved of ['dark','light','auto','invalid',null]){
+    const h=harness(t,{source:'native'})
+    if(saved===null)h.orca.storage.get=async key=>{if(key==='appearance-v1')throw Error('private path')}
+    else h.storage.set('appearance-v1',saved)
+    const expected=['dark','light'].includes(saved)?saved:'auto'
+    await h.launch()
+    assert.equal(h.posted[0].appearance,expected)
+    assert.equal((await h.state()).appearance,expected)
+    assert.equal((await h.summary()).appearance,expected)
+    assert(!h.logs.join('').includes('private path'))
+    assert.deepEqual(h.history(),[])
+  }
+})
+test('Invalid and failed appearance writes are never announced; overlapping requests keep their order',async t=>{
+  const h=harness(t,{source:'native'}),pending=defer(),writes=[]
+  await h.launch()
+  const posts=h.posted.length
+  h.orca.storage.set=async(key,value)=>{
+    writes.push(value)
+    if(writes.length===1)await pending.promise
+    h.storage.set(key,value)
+  }
+  for(const mode of [null,undefined,'__proto__','Dark',1,{},['light']]){
+    assert.deepEqual(await h.api('appearance',{mode}),{ok:false})
+  }
+  const rejected=h.api('appearance',{mode:'dark'})
+  const next=h.api('appearance',{mode:'light'})
+  const read=h.api('appearance',{})
+  await turn()
+  assert.deepEqual(writes,['dark'])
+  assert.equal((await h.state()).appearance,'auto')
+  assert.equal(h.posted.length,posts)
+  pending.reject(Error('disk'))
+  assert.deepEqual(await rejected,{ok:false})
+  assert.deepEqual(await next,{ok:true,appearance:'light'})
+  assert.deepEqual(await read,{ok:true,appearance:'light'})
+  await h.api('appearance',{mode:'light'})
+  assert.deepEqual(writes,['dark','light'])
+  assert.equal(h.storage.get('appearance-v1'),'light')
+  assert.deepEqual(h.posted.slice(posts).map(m=>m.appearance),['light'])
+  assert.deepEqual(h.history(),[])
+})
 test('Scan failures and bad cache are reported safely, last snapshot survives, save failures retain fresh memory',async t=>{
   const h=harness(t)
   h.saved.set('all',Buffer.from('bad cache'))

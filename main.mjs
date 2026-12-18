@@ -18,6 +18,8 @@ function settings(input,selected){
 const grantKey='native-readers-v2';
 const rateKey='model-rates-v1';
 const modeKey='swe21-mode-v1';
+const appearanceKey='appearance-v1';
+const validAppearance=mode=>['auto','light','dark'].includes(mode);
 const uid=()=>randomBytes(12).toString('hex');
 const blockSize=PART/4*3; // Encode only the requested part, aligned to base64 triplets.
 const parts=bytes=>Math.ceil((bytes?.length||0)/blockSize);
@@ -33,7 +35,7 @@ export function service(orca,files,clock=now){
   let cfg=defaults,rates=new Map(),cache=new Map(),data=null,snapshot=null,patch=null,version=uid(),revision=uid();
   let job=null,epoch=0,timer,stopped=false,next=Infinity,lastDay=midnight(clock()),error='',initializing=true;
   let pendingSettings=Promise.resolve(),saving=Promise.resolve();
-  let sweMode='list',quotes,selected=[];
+  let sweMode='list',quotes,selected=[],appearance='auto';
   const needsAccess=()=>cfg.source==='native-0';
   const subscriptions=[];
   // A source is expanded only on demand. Its successful snapshot determines
@@ -41,7 +43,7 @@ export function service(orca,files,clock=now){
   const historyDays=()=>data && midnight(data.header.at)-data.header.begin===364*DAY?365:30;
   const historyReady=()=>historyDays()===365&&midnight(data.header.at)===midnight(clock());
   function progress(){
-    return {access:cfg.source.startsWith('native-')?{readers,selected}:null,
+    return {appearance,access:cfg.source.startsWith('native-')?{readers,selected}:null,
       interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error,
       historyReady:historyReady(),historyPending:job?.days===365||!!job?.expand,
       historyDays:historyDays(),earliest:data?.columns[0].at(-1)??0};
@@ -62,7 +64,7 @@ export function service(orca,files,clock=now){
     if(stopped)return;
     const today=summary('today');
     orca.host.call('statusBar.update',statusItem(today,cfg.bar)).catch(()=>orca.log('状态栏更新失败'));
-    orca.panels.post('changed',{at:today.at,version,revision,busy:today.busy});
+    orca.panels.post('changed',{at:today.at,version,revision,busy:today.busy,appearance});
   }
   function accept(value,bytes,update=null){
     cache.clear();quotes=null;data=value;snapshot=bytes;version=uid();
@@ -193,6 +195,18 @@ export function service(orca,files,clock=now){
     await orca.storage.set(modeKey,mode);
     sweMode=mode;return reprice();
   }
+  async function appearanceRequest(input){
+    if(!Object.hasOwn(input,'mode'))return {ok:true,appearance};
+    const {mode}=input;
+    if(!validAppearance(mode))return {ok:false};
+    if(mode!==appearance){
+      await orca.storage.set(appearanceKey,mode);
+      appearance=mode;
+      // A palette change does not invalidate pricing, charts or live data.
+      orca.panels.post('changed',{appearance,appearanceOnly:true});
+    }
+    return {ok:true,appearance};
+  }
   function reprice(){
     revision=uid();cache.clear();quotes=null;announce();
     return {ok:true,revision,rates:[...rates],sweMode};
@@ -208,6 +222,10 @@ export function service(orca,files,clock=now){
     catch{orca.log('SWE-2.1 计价方式读取失败')}
     try{selected=selectedReaders(await orca.storage.get(grantKey))}
     catch{orca.log('本地来源读取失败，等待重新选择')}
+    try{
+      const saved=await orca.storage.get(appearanceKey);
+      if(validAppearance(saved))appearance=saved;
+    }catch{orca.log('外观偏好读取失败，已跟随 Orca')}
     await configure(true);
     if(stopped)return;
     subscriptions.push(orca.settings.onDidChange(()=>{
@@ -240,7 +258,7 @@ export function service(orca,files,clock=now){
       if(!bytes||id!==version||!Number.isInteger(index)||index<0||index*blockSize>=bytes.length)return null;
       return bytes.toString('base64',index*blockSize,Math.min(bytes.length,(index+1)*blockSize));
     });
-    for(const [name,save] of [['rate',setRate],['sweMode',setSweMode]])handle(name,v=>{
+    for(const [name,save] of [['rate',setRate],['sweMode',setSweMode],['appearance',appearanceRequest]])handle(name,v=>{
       saving=saving.then(()=>save(v)).catch(()=>({ok:false}));return saving;
     });
     const command=(name,fn)=>subscriptions.push(orca.commands.register(name,async()=>{

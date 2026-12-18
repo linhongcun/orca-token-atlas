@@ -1,5 +1,30 @@
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value };
+const root = document.documentElement;
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const hostClass = () => root.classList.contains('dark') ? 'dark' : root.classList.contains('light') ? 'light' : '';
+let appearance = 'auto', hostTheme = hostClass();
+
+// Keep the last Orca scheme while a manual appearance is active, so returning
+// to auto applies it immediately, even if the snapshot has not changed.
+function applyTheme(choice) {
+  if (choice === 'auto' || choice === 'light' || choice === 'dark') appearance = choice;
+  const auto = hostTheme || (systemDark.matches ? 'dark' : 'light');
+  const scheme = appearance === 'auto' ? auto : appearance;
+  if (root.dataset.appearance !== appearance) root.dataset.appearance = appearance;
+  if (root.dataset.theme !== scheme) root.dataset.theme = scheme;
+}
+applyTheme();
+orca.on?.('theme', ({colorScheme}) => {
+  hostTheme = colorScheme === 'dark' || colorScheme === 'light' ? colorScheme : hostClass();
+  applyTheme();
+});
+new MutationObserver(() => {
+  hostTheme = hostClass();
+  applyTheme();
+}).observe(root, {attributes:true, attributeFilter:['class']});
+systemDark.addEventListener('change', () => applyTheme());
+
 const el = (tag, cls, value) => {
   const element = document.createElement(tag);
   if (cls) element.className = cls;
@@ -11,10 +36,10 @@ const svg = (tag, attrs) => {
   for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
   return shape;
 };
-for (let k=0; k<16; k++) {
+for (let k=0; k<14; k++) {
   $('waves').append(svg('path',{
-    d: 'M0 '+(55+k)+' Q70 '+(42+k)+' 148 '+(54+k)+' T305 '+(47+k)+' Q355 '+(53-k*1.4)+' 400 '+(1+k*1.65),
-    stroke: k<8?'#a293ff':'#7fbaff', opacity:'.23',fill:'none','stroke-width':'.7'
+    d: `M0 ${48+k*1.6} C86 ${14+k*4} 122 ${92-k*2} 206 ${58-k*.7} S310 ${80+k} 400 ${4+k*2.6}`,
+    stroke: k<7?'var(--wave-a)':'var(--wave-b)',fill:'none','stroke-width':'.75'
   }));
 }
 
@@ -47,7 +72,7 @@ const dayStart = ts => Math.floor((ts+28800)/86400)*86400-28800;
 const date = ts => clock(ts).slice(5,10).replace('-','/');
 const hm = ts => clock(ts).slice(11,16);
 const periods = {today:1,yesterday:1,'7d':7,'30d':30,'365d':365};
-const palette = ['#806cf1','#28bca6','#5c9bf0','#eea24f','#df719b','#8b98bc','#5bbbd6','#b0ba61'];
+const palette = Array.from({length:10},(_,i)=>'var(--series-'+i+')');
 
 let range='today', kind='models', by='tokens', snapshot, snapshotDay, signature, generation=0;
 let working=false, fetching=false, opening=false, offline=false, requestingHistory=false;
@@ -103,9 +128,11 @@ function totals(g) {
   text('tokens',short(g.tokens));
   $('tokens').title=format.format(g.tokens)+' Token';
   text('cost',money);
-  $('cost').style.fontSize='min(28px,'+Math.min(19.7,172/money.length)+'cqw)';
+  $('cost').style.setProperty('--value-fit',Math.min(19.7,160/money.length)+'cqw');
   $('cost').title=g.priced?exact(g.usd)+' · '+coverage(g):coverage(g);
-  text('requests',format.format(g.n));
+  const requests=format.format(g.n);
+  text('requests',requests);
+  $('requests').style.setProperty('--value-fit',Math.min(19.7,160/requests.length)+'cqw');
   text('cache',hit(g));
   const missing=g.n>g.priced;
   const badge=svg('svg',{viewBox:'0 0 20 20','aria-hidden':'true'});
@@ -295,6 +322,7 @@ $('readerForm').addEventListener('submit',async e=>{
   }finally{if(snapshot?.access)updateReaders()}
 });
 function show(s) {
+  applyTheme(s.appearance);
   const now=Math.floor(Date.now()/1000);
   snapshotDay=dayStart(now);
   snapshot=s;
@@ -421,6 +449,9 @@ async function act(action,force=false) {
 }
 $('open').addEventListener('click',()=>act('open'));
 $('refresh').addEventListener('click',ev=>needsHistory(snapshot)?act('history'):act('refresh',ev.shiftKey));
-orca.plugin.on('changed',()=>load());
+orca.plugin.on('changed',event=>{
+  applyTheme(event?.appearance);
+  if(!event?.appearanceOnly)return load();
+});
 load();
 setInterval(()=>{if(!fetching)load()},20000);

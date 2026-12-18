@@ -1,5 +1,6 @@
 
 import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
+import {appearanceController} from './appearance.js';
 import {trendTimeline,daySpan} from './trend.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
@@ -35,11 +36,11 @@ function parts(n,prec=2){let a=Math.abs(n),u=a>=1e12?4:a>=1e9?3:a>=1e6?2:a>=1000
 const short=(n,p=2)=>parts(n,p).join(''),pct=(x,n,p=1)=>n?(x>0&&x/n*100<10**(-p)?'<'+10**(-p)+'%':(100*x/n).toFixed(p)+'%'):'—';
 const elapsed=n=>!n?'—':n<1000?full(Math.round(n))+' ms':(n/1000).toFixed(2)+' s';
 const iso=t=>new Date((t+offset)*1000).toISOString(),date=t=>iso(t).slice(0,10),md=t=>iso(t).slice(5,10).replace('-','/'),hm=t=>iso(t).slice(11,16),stamp=t=>md(t)+' '+iso(t).slice(11,19);
-const colors=['#7461ef','#28c5ae','#579cf4','#ffb45d','#ea83a1','#949db6','#7ccde8','#9cb95f','#ad75de','#f57858'];
+const colors=Array.from({length:10},(_,i)=>'var(--series-'+i+')');
 const NAV=[['dash','用量概览'],['layers','来源分析'],['rows','请求明细'],['box','模型对比']];
 const labels={model:'模型',agent:'Agent',source:'来源',route:'记录方式'};
 const fresh=()=>({view:0,preset:0,from:null,to:null,source:'all',model:'all',route:'all',metric:0,mode:0,sort:'time',dir:-1,page:0,status:'all',bucket:null,split:0,picks:{model:[],source:[]},agSort:null,agDir:-1});
-let H,N,T,D,I,O,C,W,F,L,S,models,modelColors,modelIDs,st=fresh(),R,theme='light',tm,imported=false;
+let H,N,T,D,I,O,C,W,F,L,S,models,modelColors,modelIDs,st=fresh(),R,tm,imported=false;
 let agents,routes,agentIdx,sets,palette,sourceSets;
 const tok=i=>I[i]+O[i]+C[i]+W[i],dim=i=>H.dims[D[i]], dayNum=t=>Math.floor((t-H.begin)/day),asTime=d=>H.begin+d*day;
 const modelName=s=>s==='all'?'全部模型':s==='multi'?st.picks.model.length+' 个模型':models[+s],sourceName=s=>s==='all'?'全部来源':sourceSets.get(s)?.name||H.sources[+s];
@@ -70,8 +71,8 @@ const metrics=[['Token'],['请求数'],['费用']];
 const metricText=(v,small=false)=>costMode()?dollarsFor(v,small):st.metric===1?full(v)+' 次请求':(small?short(v):full(v))+' Token';
 const costCell=g=>'<td class="costCell" title="'+esc(costTip(g).replaceAll('｜',' · '))+'"><strong>'+totalCost(g)+'</strong>'+(g.priced&&missing(g)?'<small class="ratio">'+full(missing(g))+' 次未计价</small>':g.swe?'<small class="ratio">'+SWE_MODES[sweMode]+'</small>':g.manual?'<small class="ratio">含自定义估算</small>':costMode()&&g.priced?'<small class="ratio">'+pct(g.usd,R.a.usd)+'</small>':'')+'</td>';
 function costKPI(a){
- const text=totalCost(a);
- return '<div class="kpi priceTile" data-help="'+esc(costTip(a))+'"><button data-act="costs" aria-label="查看费用明细和单价"><span class="label">'+icon('coin')+'预估费用 · USD '+icon('next')+'</span><span class="value '+(text.length>8?'widePrice':'')+'">'+text+'</span><span class="sub">'+costSub(a)+'</span></button></div>'
+ const text=totalCost(a).length>12?totalCost(a,true):totalCost(a);
+ return '<div class="kpi priceTile" data-symbol="coin" data-help="'+esc(costTip(a))+'"><button data-act="costs" title="查看费用明细和单价"><span class="label">'+icon('coin')+'预估费用 · USD '+icon('next')+'</span><span class="value '+(text.length>8?'widePrice':'')+'">'+text+'</span><span class="sub">'+costSub(a)+'</span></button></div>'
 }
 function costButton(){
  return '<button class="costButton" data-act="costs" title="费用明细和单价">'+icon('coin')+totalCost(R.a)+' '+icon('next')+'</button>'
@@ -169,7 +170,7 @@ function prepare(){
  function colorList(totals){
   const a=[];
   totals.map((n,i)=>({n,i})).sort((x,y)=>y.n-x.n).forEach(({i},j)=>{
-   a[i]=j<colors.length?colors[j]:'hsl('+((j*137.51+103)%360).toFixed(1)+' 63% 58%)';
+   a[i]=j<colors.length?colors[j]:'hsl('+((j*137.51+103)%360).toFixed(1)+' 63% var(--series-lightness))';
   });return a;
  }
  palette={model:colorList(models.map(m=>pool.get(m))),source:colorList(sums),agent:colorList(agentTotals),route:colorList(routes.map(()=>0))};
@@ -314,13 +315,14 @@ function presentState(){
  btn.title=s.busy?progress:needsYear()?'加载近一年':historyOnly()?'刷新'+period:'刷新今天 · 按住 Shift 点击可重读'+period;
  btn.setAttribute('aria-label',btn.title);btn.setAttribute('aria-busy',String(!!s.busy));
  const when=H?stamp(H.at):'';
- $('#stamp').innerHTML='<i class="live"></i>'+(live?(s.busy?progress:s.interval?'自动更新':'手动更新'):'本地快照')+'<span class="time">'+(when?' '+when:'')+'</span>'+icon('info');
+ $('#stamp').innerHTML='<i class="live"></i><span class="syncMode">'+(live?(s.busy?progress:s.interval?'自动更新':'手动更新'):'本地快照')+'</span><span class="time">'+(when?' '+when:'')+'</span>'+icon('info');
  $('#stamp').title=live?sourceTitle()+' · '+syncLabel()+(when?' · 快照 '+when:''):'查看文件快照信息';
  $('#stamp').disabled=!R&&!s.access;
  if(live&&s.access&&!R){
-  $('#stamp').innerHTML=icon('layers')+'本地来源';
+  $('#stamp').innerHTML=icon('layers')+'<span class="syncMode">本地来源</span>';
   $('#stamp').dataset.act='readers';
  }else $('#stamp').dataset.act='info';
+ $('#stamp').setAttribute('aria-label',$('#stamp').textContent.trim()+'，'+$('#stamp').title);
  $('#stamp').classList.toggle('stale',!!s.error||!!(H&&rangeAnchor()>dayNum(H.at)));
  el.hidden=!s.error;el.className='notice warn';el.textContent=s.error+(s.error&&R&&!needsYear()?' 当前显示上次成功的快照。':'');
  if(locked){
@@ -328,7 +330,7 @@ function presentState(){
   if(!$('#main #readerAccess')){
    $('#modal #readerAccess')?.remove();
    $('#main').innerHTML='<section class="panel onboarding"><div class="localBadge">'+icon('layers')+' 本地直读</div><h2>选择要统计的工具</h2>'+accessForm()+'</section>';
-   updateAccess();setTheme();
+   updateAccess();
   }
   return;
  }
@@ -377,7 +379,7 @@ function installData({header,columns}){
  const before=R?{sets,groups:sourceSets,begin:H.begin}:null;
  H=header;N=header.n;
  [T,D,I,O,C,W,F,L,S,baseP]=columns;
- prepare();restoreSelection(before);setTheme();render();
+ prepare();restoreSelection(before);render();
  $('header').inert=false;presentState();
 }
 async function openSnapshot(text){
@@ -421,6 +423,7 @@ async function syncLive(){
  try{
   const s=await ask('state');
   if(which!==generation)return;
+  appearance.received(s.appearance);
   if(dataScope&&dataScope!==s.source){
    $('#main').replaceChildren();
    clearTimeout(rolloverTimer);st=fresh();H=R=null;snapshotId='';
@@ -464,7 +467,14 @@ $('#modal').addEventListener('close',()=>{
  if(syncPending)syncLive();
 });
 
-function setTheme(){document.body.classList.add('switching');document.documentElement.dataset.theme=theme;requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove('switching')));$('#theme').innerHTML=icon(theme==='dark'?'sun':'moon')}
+function paintTheme(mode,scheme){
+ const root=document.documentElement;
+ root.dataset.appearance=mode;
+ for(const b of $$('[data-appearance-choice]'))b.setAttribute('aria-pressed',String(b.dataset.appearanceChoice===mode));
+ if(root.dataset.theme===scheme)return;
+ root.dataset.theme=scheme;
+ ribbons();
+}
 function sum(){return {usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
 function add(g,r,total){
  if(P[r]!==NA){
@@ -508,7 +518,7 @@ function scope(){
  const ranked=k=>by[k].map((g,i)=>({i,v:g[metric],n:g.n,t:g.t,name:sets[k][i],c:palette[k][i],g})).filter(o=>o.n).sort((a,b)=>b.v-a.v||(costMode()?Number(!!b.g.priced)-Number(!!a.g.priced):0)||b.n-a.n);
  const list=ranked(kind);
  let keys=list.slice(0,4);
- if(list.length>4)keys=[...list.slice(0,3),{i:-1,g:list.slice(3).reduce((g,e)=>{for(const key of ['n','t','usd','priced','manual','swe','sweList','sweUsd'])g[key]+=e.g[key];return g},sum()),v:list.slice(3).reduce((n,e)=>n+e.v,0),name:'其他',c:['#ffb45d','#949db6','#ea83a1','#7ccde8'].find(c=>!list.slice(0,3).some(k=>k.c===c))}];
+ if(list.length>4)keys=[...list.slice(0,3),{i:-1,g:list.slice(3).reduce((g,e)=>{for(const key of ['n','t','usd','priced','manual','swe','sweList','sweUsd'])g[key]+=e.g[key];return g},sum()),v:list.slice(3).reduce((n,e)=>n+e.v,0),name:'其他',c:[colors[3],colors[5],colors[4],colors[6]].find(c=>!list.slice(0,3).some(k=>k.c===c))}];
  return{a,bySrc,byMod,bins,dayList,heat,heatMissing,heatCount,ids,days,secs,period,start,end,sessions:sessions.size,keys,list,metric,kind,agentList:ranked('agent'),sourceList:ranked('source')};
 }
 
@@ -520,11 +530,11 @@ function toolbar(){
  presentState();
  document.title=NAV[view][1]+' · Token Atlas';
  $('#toolbar').innerHTML='<h1>'+NAV[view][1]+'</h1><div class="filters"><div class="range">'+ranges.map(([n,f,t],i)=>'<button data-preset="'+i+'" data-from="'+f+'" data-to="'+t+'" class="'+active(match===i)+'" title="'+(f===t?date(asTime(f)):date(asTime(f))+' – '+date(asTime(t)))+'">'+n+'</button>').join('')+'<button data-act="calendar" class="custom '+active(match<0)+'" aria-label="自定义日期" title="自定义日期">'+icon('calendar')+(match<0?md(asTime(st.from))+(days>1?' – '+md(asTime(st.to)):''):'')+'</button></div>'+sel('source','layers',sourceName(st.source),'按来源筛选',!all)+sel('model','box',modelName(st.model),'按模型筛选',!mod)+'<button data-act="export" class="ctrl export" title="导出筛选后的请求 CSV" aria-label="导出 CSV" '+(!R.a.n?'disabled':'')+'>'+icon('download')+'<span>导出</span></button></div>';
- $('#footer').innerHTML='<div class="row">'+icon('lock')+(live?'Orca · '+sourceTitle()+' · '+syncLabel():'本地文件快照')+' · 北京时间 · '+date(R.start)+' 至 '+date(R.end-day)+'</div><button data-act="info">统计口径与更新方法 '+icon('info')+'</button>';
+ $('#footer').innerHTML='<div class="row">'+icon('lock')+(live?'Orca · '+sourceTitle()+' · '+syncLabel():'本地文件快照')+' · 北京时间 <time>'+date(R.start)+(R.days>1?' 至 '+date(R.end-day):'')+'</time></div><button data-act="info">统计口径与更新方法 '+icon('info')+'</button>';
 }
 function kpis(){
  let a=R.a,q=parts(a.t),unit=(v,u)=>v+'<small>'+u+'</small>';
- const tile=(ico,name,main,txt,tip)=>'<div class="kpi" data-help="'+esc(tip)+'"><div class="label">'+icon(ico)+name+'</div><div class="value">'+main+'</div><div class="sub">'+txt+'</div></div>';
+ const tile=(ico,name,main,txt,tip)=>'<div class="kpi" data-symbol="'+ico+'" data-help="'+esc(tip)+'"><div class="label">'+icon(ico)+name+'</div><div class="value">'+main+'</div><div class="sub">'+txt+'</div></div>';
  return '<div class="kpis"><canvas aria-hidden="true" id="ribbon"></canvas>'+
  tile('layers','Token 总量',unit(...q),'新输入 '+short(a.i,1)+' · 输出 '+short(a.o,1),full(a.t)+' Token｜新输入 '+full(a.i)+'｜缓存读取 '+full(a.c)+'｜缓存写入 '+full(a.w)+'｜输出 '+full(a.o))+
  tile('wave','请求次数',full(a.n),R.sessions?'涉及 '+full(R.sessions)+' 个会话':R.a.n?'未提供会话标识':'暂无记录','有记录的调用 '+full(a.n)+'｜包含失败 '+a.fail+' 次、取消 '+a.can+' 次｜无会话标识的请求不计入会话数')+
@@ -533,17 +543,27 @@ function kpis(){
  tile('clock','平均首字耗时',a.fc?unit((a.f/a.fc/1000).toFixed(2),'s'):'—',full(a.fc)+' 次计时','从发出请求到收到首个 Token｜仅统计有首字耗时的请求｜全程平均耗时 '+elapsed(a.l/a.lc))+'</div>'
 }
 function ribbons(){
- const c=$('#ribbon');if(!c)return;const w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,2);
- c.width=w*d;c.height=h*d;const ctx=c.getContext('2d');ctx.scale(w*d/1340,h*d/172);
- const grad=ctx.createLinearGradient(0,0,1340,0);['#8468ff','#8f70ff','#4e56e4','#43bbea','#6763fa','#9575ff','#65e8f6'].forEach((cl,i)=>grad.addColorStop(i/6,cl));
- ctx.globalCompositeOperation='lighter';ctx.strokeStyle=grad;
- for(let i=0;i<42;i++){
-  const t=i/41;ctx.beginPath();ctx.moveTo(-5,137+55*t);
-  ctx.bezierCurveTo(160,218-58*t,229,105+93*t,385,149+37*t);
-  ctx.bezierCurveTo(554,202-31*t,661,105+99*t,828,152+22*t);
-  ctx.bezierCurveTo(1000,201-65*t,1065,111+96*t,1170,149+6*t);
-  ctx.bezierCurveTo(1275,185-8*t,1286,61-57*t,1350,106-77*t);
-  ctx.globalAlpha=.10+.27*(1-t)**5;ctx.lineWidth=i===0?1.2:.62;ctx.stroke();
+ const c=$('#ribbon');if(!c||!c.clientWidth||!c.clientHeight)return;
+ const dark=document.documentElement.dataset.theme==='dark',d=Math.min(devicePixelRatio||1,2);
+ c.width=c.clientWidth*d;c.height=c.clientHeight*d;
+ const ctx=c.getContext('2d'),ink=ctx.createLinearGradient(0,0,1340,0);
+ // Keep the waves low and away from the extra price row on narrow screens.
+ const small=innerWidth<=580;
+ if(small)ctx.translate(-c.width*.22,0);
+ ctx.scale(c.width/1340*(small?1.84:innerWidth<=980?1.14:1),c.height/172);
+ const stops=dark?['#aa98ff','#8767fa','#618cff','#27b7ca','#578ffa','#a68bff','#64d9f1']:
+  ['#8772f3','#9a7af4','#677cef','#22b8c4','#5c87f7','#946bf9','#679bf6'];
+ stops.forEach((cl,i)=>ink.addColorStop(i/6,cl));
+ ctx.strokeStyle=ink;
+ // A shallow ribbon along the bottom edge leaves a quiet area behind the figures.
+ for(let i=0;i<34;i++){
+  const t=i/33;ctx.beginPath();ctx.moveTo(-5,133+70*t);
+  ctx.bezierCurveTo(136,213-56*t,244,119+88*t,395,151+34*t);
+  ctx.bezierCurveTo(557,192-32*t,616,115+86*t,802,155+32*t);
+  ctx.bezierCurveTo(959,194-60*t,1058,114+98*t,1173,148+8*t);
+  ctx.bezierCurveTo(1267,182-9*t,1283,81-68*t,1352,100-75*t);
+  ctx.globalAlpha=(dark ? .18 : .13)+(dark ? .48 : .32)*(1-t)**6;
+  ctx.lineWidth=i===0?1.35:.7;ctx.stroke();
  }
 }
 // All indexes are days since the first Beijing midnight in the snapshot.
@@ -599,15 +619,17 @@ function render(){
  const chips=(st.bucket||st.model!=='all'||st.source!=='all'||st.status!=='all'||st.route!=='all')?'<div class="pills">'+chosen.items+(st.bucket?'<button data-act="clearbucket">'+bucketLabel(st.bucket)+' '+icon('close')+'</button>':'')+(st.route!=='all'?'<button data-act="unroute"><span>'+esc(routes[+st.route])+'</span>'+icon('close')+'</button>':'')+'<button class="textbtn" data-act="clear">'+icon('close')+'清除筛选</button></div>':'';
  const uncovered=!imported&&R.start>H.at;
  if(!uncovered)msg+=coverageNotice();
+ let pricingNote='';
  if(!uncovered&&R.a.n&&(missing(R.a)||R.a.manual||R.a.swe)){
   const note=(R.a.swe?'SWE-2.1 · '+SWE_MODES[sweMode]+' '+dollarsFor(R.a.sweUsd)+'，Pro / Max / Teams 本地可免额外费用。':'')+
     (missing(R.a)?full(missing(R.a))+' 次未计价。':'');
-  msg+='<div class="notice priceNotice">'+icon('coin')+'<span>'+note+(R.a.manual?full(R.a.manual)+' 次使用自定义单价。':'')+'</span><button data-act="costs">费用明细与单价 '+icon('next')+'</button></div>'
+  pricingNote='<div class="notice priceNotice">'+icon('coin')+'<span>'+note+(R.a.manual?full(R.a.manual)+' 次使用自定义单价。':'')+'</span><button data-act="costs">费用明细与单价 '+icon('next')+'</button></div>'
  }
+ if(st.view!==0)msg+=pricingNote;
  let content;
  if(uncovered)content=noCoverage();
  else if(st.view===2)content=details();
- else if(st.view===0)content=kpis()+charts()+'<div class="split lower">'+agentPanel()+heatPanel()+'</div>';
+ else if(st.view===0)content='<section class="summaryCard" aria-label="用量概览">'+kpis()+pricingNote+'</section>'+charts()+'<div class="split lower">'+agentPanel()+heatPanel()+'</div>';
  else content=comparison()+charts()+daily();
  $('#main').innerHTML=msg+chips+(uncovered?'':chosen.note)+content;
  if(st.view!==2){ribbons();drawChart()}
@@ -619,14 +641,14 @@ const linkKey=k=>k.i<0?'data-act="distribution"':'data-group="'+R.kind+','+k.i+'
 function charts(){
  let cap=labels[R.kind]+'分布 <small class="shareBasis">'+(costMode()?'费用':st.metric?'请求':'Token')+' 占比</small>',group='个'+(R.kind==='route'?'途径':labels[R.kind]);
  const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
- return '<div class="split"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map(k=>'<button '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">查看全部 '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map(k=>rank(k)).join('')+'</div>':none())+'</section></div>';
+ return '<div class="split"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">查看全部 '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
 }
-function rank(k){
+function rank(k,j){
  const g=k.g;
  const value=costMode()?totalCost(g,true):st.metric===1?full(k.v):short(k.v);
  const pctLabel=costMode()&&!g.priced?'—':pct(k.v,R.a[R.metric]);
  const title=esc(k.name)+' · '+full(g.t)+' Token · '+full(g.n)+' 次请求 · '+totalCost(g)+' · '+costSub(g);
- return '<button class="rank '+(!costMode()?'showPrice':'')+'" '+linkKey(k)+' title="'+title+'">'+dot(k.c)+'<span class="who">'+esc(k.name)+'</span><span class="num">'+value+'</span>'+(!costMode()?'<span class="inlineCost">'+totalCost(g,true)+'</span>':'')+'<span class="pct">'+pctLabel+'</span></button>';
+ return '<button '+(j===undefined?'':'data-series="'+j+'" ')+'class="rank '+(!costMode()?'showPrice':'')+'" '+linkKey(k)+' title="'+title+'">'+dot(k.c)+'<span class="who">'+esc(k.name)+'</span><span class="num">'+value+'</span>'+(!costMode()?'<span class="inlineCost">'+totalCost(g,true)+'</span>':'')+'<span class="pct">'+pctLabel+'</span></button>';
 }
 function priceAt(b,k){
  const counted=k.i===-1?b.count-R.keys.slice(0,3).reduce((n,j)=>n+(b.counts[j.name]||0),0):b.counts[k.name]||0;
@@ -639,7 +661,7 @@ function donut(group){
  for(let [j,k] of R.keys.entries()){
   if(!k.v)continue;
   let arc=k.v/total*2*Math.PI*65,gap=non===1?0:Math.min(3.8,arc*.3),len=arc-gap;
-  path+='<circle class="slice" '+linkKey(k)+' data-slice="'+j+'" cx="82" cy="82" r="65" transform="rotate(-90 82 82)" stroke="'+k.c+'" stroke-width="15" fill="none" stroke-dasharray="'+len+' '+(2*Math.PI*65-len)+'" stroke-dashoffset="-'+(start+gap/2)+'"/>';
+  path+='<circle class="slice" data-series="'+j+'" '+linkKey(k)+' data-slice="'+j+'" cx="82" cy="82" r="65" transform="rotate(-90 82 82)" stroke="'+k.c+'" stroke-width="15" fill="none" stroke-dasharray="'+len+' '+(2*Math.PI*65-len)+'" stroke-dashoffset="-'+(start+gap/2)+'"/>';
   start+=arc
  }
  return '<div class="diagram"><svg viewBox="0 0 164 164" role="img" aria-label="用量分布">'+path+'</svg><div class="center"><b>'+R.list.length+'</b><span>'+group+'</span></div></div>';
@@ -670,6 +692,10 @@ function drawChart(){
   let yy=y(j*gap);
   lines+='<line x1="'+left+'" x2="'+(w-right)+'" y1="'+yy+'" y2="'+yy+'" stroke="var(--grid)" '+(j?'stroke-dasharray="3 4"':'')+'/><text x="'+(left-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(costMode()?axisUSD(gap*j):short(gap*j,2))+'</text>';
  }
+ if(!st.mode)R.keys.forEach((k,j)=>{
+  defs+='<linearGradient id="column'+j+'" x1="0" x2="0" y1="0" y2="1">'+
+   '<stop stop-color="color-mix(in srgb,'+k.c+' 90%,white)"/><stop offset="1" stop-color="'+k.c+'"/></linearGradient>';
+ });
  const calendar=R.period!=='fixed';
  const skip=calendar?Math.max(1,Math.ceil((R.period==='month'?56:44)/step)):R.days===1?Math.max(1,Math.ceil(n/(w<480?5:9))):R.days===2?(w<480?6:4):R.days<=7?day/R.secs*(w<390&&R.days>5?2:1):R.days<=14?(w<600?6:4):(w<480?7:w<700?5:3);
  for(let [i,b] of R.bins.entries()){
@@ -689,11 +715,11 @@ function drawChart(){
    yy=base-height;defs+='<clipPath id="'+key+'"><path d="M'+l+' '+base+'V'+num(yy+radius)+'Q'+l+' '+yy+' '+num(l+radius)+' '+yy+'H'+num(r-radius)+'Q'+r+' '+yy+' '+r+' '+num(yy+radius)+'V'+base+'Z"/></clipPath>';
    let stack=0;
    body+='<g clip-path="url(#'+key+')">';
-   for(let k of R.keys){
+   for(let [index,k] of R.keys.entries()){
     let value=binValue(b,k);if(!value)continue;
     let bottom=y(stack);stack+=value;
     let up=Math.min(base-1,y(stack));
-    body+='<rect x="'+l+'" y="'+up+'" width="'+num(r-l)+'" height="'+num(bottom-up+.4)+'" fill="'+k.c+'"/>'
+    body+='<rect x="'+l+'" y="'+up+'" width="'+num(r-l)+'" height="'+num(bottom-up+.4)+'" fill="url(#column'+index+')" data-series="'+index+'"/>'
    }
    body+='</g>';
   }
@@ -708,8 +734,9 @@ function drawChart(){
     d+='C'+m+' '+b+' '+m+' '+d2+' '+c+' '+d2;
    }
    defs+='<linearGradient id="wash'+j+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+k.c+'" stop-opacity=".14"/><stop offset="1" stop-color="'+k.c+'" stop-opacity="0"/></linearGradient>';
-   body+='<path d="'+d+'L'+pts[pts.length-1][0]+' '+base+'H'+pts[0][0]+'Z" fill="url(#wash'+j+')"/><path d="'+d+'" fill="none" stroke="'+k.c+'" stroke-width="2.5" stroke-linecap="round"/>';
+   body+='<g data-series="'+j+'"><path d="'+d+'L'+pts[pts.length-1][0]+' '+base+'H'+pts[0][0]+'Z" fill="url(#wash'+j+')"/><path d="'+d+'" fill="none" stroke="'+k.c+'" stroke-width="2.5" stroke-linecap="round"/>';
    for(const [a,b] of pts)body+='<circle cx="'+a+'" cy="'+b+'" r="2.6" fill="'+k.c+'" stroke="var(--paper)" stroke-width="1"/>';
+   body+='</g>';
   }
  }
  el.innerHTML='<svg role="group" class="chart" aria-label="用量趋势，选择时间段查看请求" viewBox="0 0 '+w+' '+h+'"><defs>'+defs+'</defs>'+lines+'<rect id="mark" fill="var(--purple-bg)" y="4" x="0" width="'+step+'" height="'+(base-3)+'" rx="4" opacity="0"/>'+body+hits+'</svg>';
@@ -758,7 +785,7 @@ function comparison(){
 const week=['周一','周二','周三','周四','周五','周六','周日'];
 function heatName(row){return R.days<=7?md(R.start+row*day):week[row]}
 function heatPanel(){
- const high=Math.max(1,...R.heat.flat()),paint=['var(--soft)','#dfdafd','#c6bcff','#a393fc','#8874f8','#6750df'];
+ const high=Math.max(1,...R.heat.flat()),paint=Array.from({length:6},(_,i)=>'var(--heat-'+i+')');
  let peak='';
  if(R.days<5&&R.a[R.metric]){
   const ix=R.heat.flat().indexOf(high),h=ix%24;
@@ -905,6 +932,24 @@ function tipFor(el,x,y){
   let [j,i]=d.cell.split(',').map(Number);tooltip('<div class="tt">'+heatName(j)+' · '+pad(i)+':00 – '+pad(i+1)+':00</div><div class="big">'+heatText(j,i)+'</div>',x,y)
  }else if(d.slice!==undefined){let k=R.keys[d.slice];tooltip('<div class="tt">'+esc(k.name)+'</div><div class="big">'+(costMode()?totalCost(k.g):metricText(k.v))+'</div>'+pct(k.v,R.a[R.metric],2),x,y)}
 }
+// Highlight the same series in the chart, legend and distribution together.
+function highlightSeries(node){
+ const target=node?.closest('.legend button,.rank,.slice');
+ const grid=target?.closest('.split')||$('.split[data-highlight]:not([data-highlight=""])');
+ if(!grid)return;
+ const id=target?.dataset.series??'';
+ if(id===(grid.dataset.highlight??''))return;
+ grid.dataset.highlight=id;
+ for(const series of grid.querySelectorAll('[data-series]')){
+  const matches=series.dataset.series===id;
+  series.classList.toggle('emphasis',matches);
+  series.classList.toggle('dimmed',!!id&&!matches);
+ }
+}
+document.addEventListener('pointerover',ev=>highlightSeries(ev.target));
+document.addEventListener('focusin',ev=>highlightSeries(ev.target));
+document.addEventListener('focusout',ev=>{if(!ev.relatedTarget)highlightSeries(null)});
+document.addEventListener('pointerleave',()=>highlightSeries(null));
 const tips='[data-bin],[data-help],[data-cell],[data-slice]';
 document.addEventListener('pointermove',ev=>{let el=ev.target.closest(tips);if(el)tipFor(el,ev.clientX,ev.clientY);else if($('#tip').firstChild)hideTip()});
 document.addEventListener('focusin',ev=>{let el=ev.target.closest(tips);if(el&&el.matches(':focus-visible')){let a=el.getBoundingClientRect();tipFor(el,a.left,a.top)}else hideTip()});
@@ -931,6 +976,9 @@ document.addEventListener('click',ev=>{
  if(!el){hidePop();return}
 
  const d=el.dataset;
+ if(d.appearanceChoice){
+  hidePop();hideTip();appearance.choose(d.appearanceChoice);return
+ }
  if(d.act==='toggleReaders'){
   const inputs=Array.from(el.closest('form').querySelectorAll('input')),value=inputs.some(i=>!i.checked);
   for(const input of inputs)input.checked=value;
@@ -999,7 +1047,7 @@ document.addEventListener('click',ev=>{
  switch(d.act){
 
   case 'unroute':update({route:'all'});break;
-  case 'theme':theme=theme==='dark'?'light':'dark';setTheme();break;
+
   case 'info':info();break;case 'calendar':calendar();break;case 'distribution':distribution();break;
   case 'clear':update({source:'all',model:'all',route:'all',status:'all',bucket:null});break;case 'clearbucket':update({bucket:null});break;
   case 'export':download();break;case 'close':dlg.close();break;
@@ -1011,13 +1059,28 @@ document.addEventListener('pointerleave',hideTip);
 let resizeID;
 let viewportWidth=innerWidth;window.addEventListener('resize',()=>{hideTip();if(viewportWidth!==innerWidth){hidePop();viewportWidth=innerWidth;}cancelAnimationFrame(resizeID);resizeID=requestAnimationFrame(()=>{ribbons();drawChart()})});
 
-theme=document.documentElement.classList.contains('dark')?'dark':'light';
-orca.on('theme',({colorScheme})=>{theme=colorScheme;setTheme()});
+const systemScheme=matchMedia('(prefers-color-scheme: dark)');
+const hostScheme=()=>document.documentElement.classList.contains('dark')?'dark':
+ document.documentElement.classList.contains('light')?'light':systemScheme.matches?'dark':'light';
+$('#theme').innerHTML=[['auto','跟随 Orca','source'],['light','浅色','sun'],['dark','深色','moon']].map(
+ ([mode,label,path])=>'<button type="button" data-appearance-choice="'+mode+'" aria-label="'+label+'" title="'+label+'">'+icon(path)+'</button>').join('');
+const appearance=appearanceController({
+ scheme:hostScheme(),paint:paintTheme,save:orca.plugin?mode=>ask('appearance',{mode}):null,
+ onError:()=>toast('主题偏好保存失败，已恢复之前的选择')
+});
+orca.on('theme',({colorScheme})=>appearance.hostChanged(colorScheme));
+new MutationObserver(()=>appearance.hostChanged(hostScheme())).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
+systemScheme.addEventListener('change',()=>appearance.hostChanged(hostScheme()));
 if(orca.plugin){
- orca.plugin.on('changed',()=>syncLive());
+ orca.plugin.on('changed',event=>{
+  appearance.received(event?.appearance);
+  if(!event?.appearanceOnly)syncLive();
+ });
+ // Historical snapshot files do not ask for live reader state.
+ ask('appearance').then(reply=>appearance.received(reply?.appearance)).catch(()=>{});
  setInterval(()=>{if(!document.hidden)syncLive()},30000);
  window.addEventListener('focus',()=>syncLive());
 }
-setTheme();watch(openSnapshot).then(session=>{
+watch(openSnapshot).then(session=>{
  window.addEventListener('pagehide',()=>session.dispose(),{once:true});
 }).catch(problem);

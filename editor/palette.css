@@ -1,0 +1,122 @@
+/* Light uses paper, ink and a softly tinted overview. The chart colors are
+   shared across HTML and SVG so a switch never needs to recalculate usage. */
+:root {
+  color-scheme: light;
+  --inter: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif);
+  --r: 16px;
+  --canvas: #f5f6fa;
+  --card: #fff;
+  --txt: #171a2c;
+  --muted: #626b82;
+  --line: #e1e5f0;
+  --grid: #dce2ef;
+  --soft: #f0f2f8;
+  --slight: #f8f9fd;
+  --selected: #fff;
+  --violet: #5b47d7;
+  --purple-bg: #eeebff;
+  --green: #087860;
+  --green-bg: #e5f6f0;
+  --bad: #b03a2e;
+  --action: #5b46d9;
+  --action-ink: #fff;
+  --backdrop: #141a403b;
+  --lift: 0 2px 4px #222a4e04, 0 6px 16px #222a4e02;
+  --pop: 0 14px 40px #14133716, 0 2px 6px #1114450a;
+  --raised: 0 1px 3px #1d254419, 0 1px 1px #1e24400a;
+  --hero-line: #d8ddf2;
+  --hero-title: #414864;
+  --hero-note: #565f7a;
+  --hero-rule: #504d972d;
+  --hero-price: #05765f;
+  --hero-price-hover: #005d46;
+  --hero-icon: #6451d6;
+  --hero-activity: #316dc8;
+  --hero-cache: #ad581a;
+  --hero-clock: #834ab7;
+  --hero-bg: radial-gradient(ellipse at 94% 106%,#d5cdfa 0%,transparent 40%),
+             radial-gradient(ellipse at 46% 130%,#c7f0fc 0%,transparent 44%),
+             linear-gradient(106deg,#eceaff 0%,#f4f6ff 32%,#f0f8ff 65%,#eeedff);
+  --hero-tail: #ffffff82;
+  --series-0: #7059e8;
+  --series-1: #109e8d;
+  --series-2: #4185e8;
+  --series-3: #d98929;
+  --series-4: #d45183;
+  --series-5: #808ba9;
+  --series-6: #298bab;
+  --series-7: #769735;
+  --series-8: #a355d4;
+  --series-9: #e0664b;
+  --series-lightness: 48%;
+  --heat-0: #eceff6;
+  --heat-1: #ded9fe;
+  --heat-2: #c1b7fc;
+  --heat-3: #a093f6;
+  --heat-4: #826ef3;
+  --heat-5: #5c46d8;
+  --bg: var(--canvas);
+  --paper: var(--card);
+  --dim: var(--muted);
+}
+:root[data-theme="dark"], :root.dark:not([data-theme]) {
+  color-scheme: dark;
+  --canvas: #10121a;
+  --card: #191c27;
+  --txt: #f2f3fc;
+  --muted: #a9b2ca;
+  --line: #2c3143;
+  --grid: #363d51;
+  --soft: #242938;
+  --slight: #1e2230;
+  --selected: #34394c;
+  --violet: #b2a2ff;
+  --purple-bg: #332d54;
+  --green: #65dfc1;
+  --green-bg: #163b36;
+  --bad: #ff9b8c;
+  --action: #b4a4ff;
+  --action-ink: #191432;
+  --backdrop: #05071299;
+  --lift: inset 0 1px #ffffff02, 0 4px 15px #0000000e;
+  --pop: 0 16px 48px #02030a66, 0 3px 6px #02030a36;
+  --raised: inset 0 1px #ffffff0c, 0 1px 4px #0002;
+  --hero-line: #3a3c60;
+  --hero-title: #d1d5ec;
+  --hero-note: #b6bddb;
+  --hero-rule: #d2d9ff38;
+  --hero-price: #75efd2;
+  --hero-price-hover: #baffed;
+  --hero-icon: #bdacff;
+  --hero-activity: #83b9ff;
+  --hero-cache: #ffc083;
+  --hero-clock: #daacff;
+  --hero-bg: radial-gradient(ellipse at 96% 117%,#504094 0%,transparent 42%),
+             radial-gradient(ellipse at 46% 134%,#134269 0%,transparent 47%),
+             radial-gradient(ellipse at 5% 124%,#3b307b 0%,transparent 42%),
+             linear-gradient(105deg,#23223f,#1c2238 60%,#262641);
+  --hero-tail: #0e132b60;
+  --series-0: #9986ff;
+  --series-1: #35cbb7;
+  --series-2: #69a8ff;
+  --series-3: #f1b25b;
+  --series-4: #f381ab;
+  --series-5: #9aa8c6;
+  --series-6: #70d1ed;
+  --series-7: #b2d46e;
+  --series-8: #cc93f9;
+  --series-9: #ff947d;
+  --series-lightness: 70%;
+  --heat-0: #292e3f;
+  --heat-1: #39365d;
+  --heat-2: #4f4789;
+  --heat-3: #6c5ac0;
+  --heat-4: #927aee;
+  --heat-5: #c0adff;
+}
+/* Let Orca tint neutral surfaces only when the two schemes agree. */
+:root.light[data-theme="light"][data-appearance="auto"],
+:root.dark[data-theme="dark"][data-appearance="auto"] {
+  --bg: color-mix(in srgb, var(--canvas) 85%, var(--orca-background, var(--canvas)));
+  --paper: color-mix(in srgb, var(--card) 90%, var(--orca-card, var(--card)));
+}
