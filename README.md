@@ -1,57 +1,95 @@
 <div align="center">
-  <img src="icon.png" alt="" width="76" height="76">
+  <img src="icon.png" width="64" height="64" alt="">
   <h1>Token Atlas for Orca</h1>
-  <p>在 Orca 里查看今天用了多少 Token、哪些模型最贵、哪些请求命中了缓存。</p>
-  <p><a href="#安装">安装</a> · <a href="#数据来源">数据来源</a> · <a href="#费用怎么算">费用怎么算</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="LICENSE">MIT</a></p>
+  <p>在 Orca 里按 Bot 和模型查看 Token 用量、预估费用与请求明细。</p>
+  <p><strong>macOS</strong> · 本地直读 · 无需 Magpie · 最长可查 365 天</p>
+  <p><a href="#安装">安装</a> · <a href="#按-bot-查看用量">Bot 排行</a> · <a href="#费用怎么算">模型费用</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="https://github.com/linhongcun/orca-token-atlas/releases/latest">最新版本</a></p>
 </div>
 
-**只读取你授权的本地工具，无需安装或启动 Magpie。** 需要 macOS、Orca 桌面版和系统 Python 3。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview-light.png" width="100%" alt="今日用量概览，顶部显示 Token、请求、费用、缓存命中率和平均首字耗时，下方按小时和模型拆分用量">
+</picture>
 
-| 在哪里看 | 能看到什么 |
-| --- | --- |
-| 状态栏 | 今天的 Token 总量和预估美元费用 |
-| 侧栏 | 今天、昨天、近 7 天、近 30 天、近一年的趋势，按模型、来源或 Bot 排行 |
-| 完整看板 | 按 Bot、模型、Agent 和来源对比用量，查看缓存命中率、首字耗时、请求明细，按筛选结果导出 CSV |
+<p align="center">
+  <a href="docs/screenshots/overview-light.png">浅色看板</a> · <a href="docs/screenshots/overview-dark.png">深色看板</a> · 本页截图均为 v2.3.0 界面，使用模拟数据
+</p>
 
-### 按 Orca Bot 查看用量
+Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude Code 和 Pi** 本地会话，包括 Orca 托管的 Devin 账号。无需切换账号或改动现有的自动切换策略。
 
-「用量概览」默认显示全局用量。首次刷新后，如果检测到 Orca Bot，看板会显示「Bot 用量」标签页。
+- **状态栏**显示今天的 Token 总量和预估费用。点击即可打开侧栏，查看用量高峰和模型排行。
+- **完整看板**默认显示今天，每 5 分钟刷新。点选图表中的某个时段，可查看对应请求，按 Bot、来源和模型筛选后导出 CSV。
+- **主题**默认跟随 Orca。右上角可切换浅色或深色，侧栏和其他看板标签页同步更新。
 
-- 完整看板的「Bot 用量」按 Token、请求次数或预估费用排行。点击「多选对比」可选 2 至 4 个分组，点击「看模型」或「明细」可以继续查看某个 Bot 的消耗。
-- 顶部「全部 Bot」可切换到「仅看 Bot」、单个 Bot 或「未归属」，与日期、来源、模型筛选叠加。导出的 CSV 保留筛选条件并附上 Bot 名称。侧栏点击「Bot」可直接看排行和占比。
-- **统计范围**包括当前 Orca 配置中本机 Bot 的直接会话，以及有明确派工记录的工作会话。比如两个 Bot 共用同一个 Devin 账号时，按各自会话分别统计。同一请求只计一次，Bot 改名后按当前名称展示历史记录。
-- **未归属**包括普通会话、缺少关联信息及归属有冲突的请求。这些用量保留在全局总量中，不按模型、工作目录或账号猜测归属。占比以当前筛选范围为准，费用占比只包含已计价的请求。
-- 关联依赖本机保留的 Orca 会话与派工元数据。远程会话、已删除的 Bot 或较早的记录可能缺少关联。
+<details>
+<summary>查看侧栏截图 · 今天的模型用量与近 7 天的 Bot 排行</summary>
 
-### 外观与图表
+<p align="center">
+  <img src="docs/screenshots/sidebar-light.png" width="300" alt="浅色侧栏，显示今日用量高峰和模型排行">
+  <img src="docs/screenshots/sidebar-dark.png" width="300" alt="深色侧栏，显示近 7 天的趋势和各 Bot 的用量占比">
+</p>
 
-从 v2.1 开始，完整看板右上角的三个按钮依次为 **跟随 Orca、浅色、深色**。默认跟随 Orca。选定浅色或深色后，插件会记住选择并同步到侧栏和其他看板标签页。切换外观时会保留日期、筛选和当前数据。
-
-将鼠标移到图例、分布圆环或排行中的某一项，趋势图与分布图会同时突出对应数据。用键盘 Tab 聚焦图例和排行也能查看，点击可继续筛选。
+</details>
 
 ## 安装
 
-1. 安装 [Orca 桌面版](https://www.onorca.dev/) **1.4.313 或更高版本**，应用路径为 `/Applications/Orca.app`。
-2. 在终端运行 `/usr/bin/python3 --version`，确认 Python 3.9 或更高版本可用。若系统提示缺少开发工具，请先安装 Apple 命令行工具。插件使用 Python 标准库，无需安装 pip 或 npm 包。
-3. 在 Orca 打开 **设置 → 插件 → 添加插件 → 从 Git URL 安装**，粘贴下面的仓库地址。
+需要 macOS、[Orca 桌面版](https://www.onorca.dev/) **1.4.313 或更高版本**和系统 **Python 3.9 或更高版本**。Orca 应安装到 `/Applications/Orca.app`。可运行 `/usr/bin/python3 --version` 检查 Python，若系统提示缺少开发工具，请先安装 Apple 命令行工具。无需安装 pip 或 npm 包。
 
-```text
-https://github.com/linhongcun/orca-token-atlas
-```
+1. 在 Orca 打开 **设置 → 插件 → 添加插件 → 从 Git URL 安装**，粘贴仓库地址。
 
-4. 核对发布者 `linhongcun`、版本和[权限](#隐私与权限)，确认信任后安装并启用。在当前工作区的标签页 **＋** 菜单选择 **Token Atlas 用量看板**，无需保存文件。在看板或侧栏勾选工具，点击「允许读取」。授权前不会主动扫描本地会话。
+   ```text
+   https://github.com/linhongcun/orca-token-atlas
+   ```
 
-下载 ZIP 后也可以解压，在 Orca 选择从本地目录安装，选中包含 `orca-plugin.json` 的目录。
+2. 核对发布者 `linhongcun`、版本和[权限](#隐私与权限)。插件的后台进程以当前 macOS 用户权限运行，确认信任后安装并启用。
+3. 在工作区的标签页 **＋** 菜单选择 **Token Atlas 用量看板**，或打开 Token Atlas 侧栏。勾选需要统计的工具，点击「允许读取」。授权前不会扫描本地会话。
 
-也可以使用 [Orca 的插件安装流程](https://api.onorca.dev/docs/plugins/overview)从命令行安装最新发布版。
+<details>
+<summary>查看首次授权界面 · 示例中只选择 Devin 和 Codex</summary>
+
+<p align="center">
+  <img src="docs/screenshots/first-run.png" width="440" alt="本地直读授权，五种工具可以单独勾选，本例勾选了 Devin 和 Codex">
+</p>
+
+</details>
+
+<details>
+<summary>通过命令行或 ZIP 安装</summary>
+
+使用 [Orca CLI](https://api.onorca.dev/docs/plugins/overview) 安装最新发布版。
 
 ```sh
 orca plugin install linhongcun/orca-token-atlas --json
 ```
 
-首次安装会返回 `approval_required`。检查来源和权限后，按 Orca 本次返回的命令确认。更新时可在设置中检查更新，或运行 `orca plugin update linhongcun.token-atlas --json`。
+首次安装会返回 `approval_required`。检查安装来源和权限后，按 Orca 本次返回的命令确认。
 
-> 从本地目录安装时，插件标识是 `local.token-atlas`。GitHub 版的标识是 `linhongcun.token-atlas`，设置、自定义单价与缓存分开保存。已有本地版的用户建议只启用其中一个，避免重复采集。
+也可以从 [GitHub Releases](https://github.com/linhongcun/orca-token-atlas/releases/latest) 下载 `Token-Atlas-Orca-*.zip`。解压后在 Orca 选择从本地目录安装，选中包含 `orca-plugin.json` 的目录。
+
+从本地目录安装的插件标识为 `local.token-atlas`，GitHub 版为 `linhongcun.token-atlas`。两者分别保存设置、自定义单价和缓存，建议只启用其中一个，避免重复采集。
+
+</details>
+
+### 升级到 v2.3
+
+通过 GitHub 安装的用户可在 **设置 → 插件** 中检查更新，或运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
+
+v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Magpie 兼容模式。插件设置只保留「自动刷新」和「今日状态栏」。
+
+- **已使用本地直读**的用户无需重新选择工具。
+- **此前只用过兼容模式**的用户，请先在看板或侧栏[选择工具](#数据来源)。首次建立索引可能需要几分钟。旧快照文件会保留，实时看板不会把旧缓存与本地记录相加。仅在 Magpie 网关中记录的调用不计入，显示的总量和费用可能变化。
+
+## 按 Bot 查看用量
+
+两个 Bot 共用一个 Devin 账号时，也能分别查看各自的消耗。插件按会话和派工记录判断归属，同一请求只计一次。
+
+![深色 Bot 用量页，按近 7 天的 Token 总量排列 4 个 Bot，并单列未归属的请求](docs/screenshots/bots-dark.png)
+
+例如，图中「研发助手」占近 7 天总用量的 **36.2%**。点击这一行的「看模型」可查看它使用了哪些模型，点击「明细」可查看每次请求。要比较多个 Bot，点击「多选对比」选择 2 至 4 个分组。
+
+- **全部 Bot** 包含全局请求。选择「仅看 Bot」可排除未归属的请求，也可只选一个 Bot。导出 CSV 会保留筛选范围并附上 Bot 名称。
+- **未归属**包括普通会话、缺少关联信息或归属有冲突的请求。上图中这部分用量占 9.1%。插件不会根据模型、目录或共用账号猜测归属。
+- **看不到 Bot 用量页时**，请先启用本地来源并完成刷新。检测到 Orca Bot 后才会显示该页。统计范围包括本机 Bot 的直接会话和有明确派工关系的会话。远程会话、已删除的 Bot 和较早的记录可能缺少关联。Bot 改名后，历史记录按当前名称展示。
 
 ## 数据来源
 
@@ -66,13 +104,6 @@ orca plugin install linhongcun/orca-token-atlas --json
 | Pi | `~/.pi/agent/sessions` 的会话文件 | 统计回复和带有用量的摘要，跳过可识别的分叉前记录 |
 
 只统计本机可以读取的记录。自定义数据目录、云端专有记录和未支持的客户端可能缺失。缺少计时时显示「—」，缺少可靠模型名时保留「未知模型」。读取 Codex 的 `.jsonl.zst` 使用 Orca 的 Node 运行时，若缺少 Zstandard 支持会提示压缩记录未计入。
-
-### 升级到 v2.3
-
-从 v2.3 开始，插件统一使用本地直读，移除了「数据来源」下拉框和三种 Magpie 兼容模式。**设置 → 插件 → Token Atlas** 中只保留「自动刷新」和「今日状态栏」。
-
-- 从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。以前只用过兼容模式的用户，请先在看板或侧栏选择工具。首次建立索引可能需要几分钟。
-- 旧版兼容模式的设置会被忽略，已有快照文件会保留。实时看板只加载对应授权范围的本地直读快照，避免与旧缓存重复计数。仅在 Magpie 网关中记录的调用不会计入，总量和费用可能与原来的兼容模式不同。
 
 ### 查询近一年
 
@@ -91,7 +122,13 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 ## 费用怎么算
 
-优先使用会话中记录的费用。Pi 日志中的零值可能是占位值，按缺价处理。缺价时先用自定义单价，再匹配 SWE-2.1 专用规则或内置价表。点击完整看板的 **预估费用** 即可修改。金额旁的 `+` 表示部分请求未计价。
+在「模型对比」中切换到 **费用**，可以按预估费用排序。下图中，GPT-6.3 Astra 和 SWE-2.1 的 Token 总量很接近，前者的预估费用约为后者的 3.2 倍。点击「看来源」可以继续查看各工具或账号的用量。
+
+![浅色模型对比页，近 30 天的预估费用排行、每日趋势和模型费用占比](docs/screenshots/models-light.png)
+
+**预估费用用于比较模型消耗，实际扣费以服务商账单为准。** 点击「费用明细与单价」可查看计价依据、切换 SWE-2.1 的计价方式或填写自定义单价。金额旁的 `+` 表示部分请求未计价，费用占比只统计已计价的请求。
+
+插件优先使用会话中记录的费用。Pi 日志中的零值可能是占位值，按缺价处理。缺价时先使用自定义单价，再匹配 SWE-2.1 专用规则或内置价表。
 
 SWE-2.1 默认按每百万新输入 **$2**、输出 **$10**、缓存读取 **$0.20** 折算模型价值。Pro、Max、Teams 套餐中的本地使用可能免额外费用，也可切换为套餐内免费、试用或企业 ACU 规则。Ultrafast、云端、网关及存在未定价缓存写入的请求不套用该本地规则。
 
@@ -99,7 +136,7 @@ SWE-2.1 默认按每百万新输入 **$2**、输出 **$10**、缓存读取 **$0.
 
 具体单价可查 [pricing.js](editor/pricing.js)，参考 [OpenAI](https://developers.openai.com/api/docs/pricing)、[Google](https://ai.google.dev/gemini-api/docs/pricing)、[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)、[DeepSeek](https://api-docs.deepseek.com/quick_start/pricing) 和 [Grok](https://docs.x.ai/developers/models/grok-4.5) 的公开价格。
 
-SWE 单价来自 [Devin 模型文档](https://docs.devin.ai/desktop/models)，于 2026-12-18 核对。规则保存在代码中，优惠期按美国太平洋时间判断。插件不会查询套餐或账单，实际扣费以服务商账单为准。
+SWE 单价来自 [Devin 模型文档](https://docs.devin.ai/desktop/models)，于 2026-12-18 核对。规则保存在代码中，优惠期按美国太平洋时间判断。插件不会查询你的套餐或账单。
 
 ## 隐私与权限
 
