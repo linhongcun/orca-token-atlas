@@ -3,20 +3,25 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.3.4",
-  "description": "按 Orca Bot、模型和来源对比 Token 用量与预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。",
+  "version": "2.4.0",
+  "description": "按 Orca Bot、模型和来源对比 Token 用量、输出速度（Token/s）和预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
   "homepage": "https://github.com/linhongcun/orca-token-atlas#readme",
   "cover": {
     "path": "docs/screenshots/overview-dark.png",
-    "alt": "Token Atlas 深色看板，按小时和模型展示今天的 Token 用量与预估费用。图中为模拟数据。"
+    "alt": "Token Atlas 深色看板，展示今天的 Token 用量、输出速度与预估费用。图中为模拟数据。"
   },
   "screenshots": [
     {
       "path": "docs/screenshots/overview-light.png",
-      "alt": "浅色用量概览，展示请求数、预估费用、缓存命中率、首字耗时和四个模型的用量分布",
+      "alt": "浅色用量概览，展示请求数、预估费用、缓存命中率、首字耗时、输出速度和模型分布",
       "caption": "今天哪个时段最忙？点击柱状图可查看当时的请求。以下示例均为模拟数据。"
+    },
+    {
+      "path": "docs/screenshots/speed-dark.png",
+      "alt": "输出速度面板，显示每秒输出的 Token 数、分时速度和各模型的计时次数与排名",
+      "caption": "点开输出速度，对比各模型每秒生成多少 Token。含等待的估算单独展示。"
     },
     {
       "path": "docs/screenshots/bots-dark.png",
@@ -31,7 +36,7 @@
     {
       "path": "docs/screenshots/detail-dark.png",
       "alt": "研发助手的一次 SWE-2.1 请求，列出新输入、缓存读取、输出、预估费用和耗时",
-      "caption": "打开单次请求，核对 Bot 归属、计价方式与缓存命中率。"
+      "caption": "打开单次请求，核对 Bot 归属、计价方式、首字耗时和输出速度。"
     },
     {
       "path": "docs/screenshots/year-light.png",

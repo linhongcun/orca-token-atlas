@@ -134,6 +134,9 @@ function totals(g) {
   text('requests',requests);
   $('requests').style.setProperty('--value-fit',Math.min(19.7,160/requests.length)+'cqw');
   text('cache',hit(g));
+  $('speed').replaceChildren(el('b','',g.speedText || '—'));
+  if(g.speedText && g.speedText!=='—')$('speed').append(' Token/s');
+  text('speedSamples',g.speedHint || '暂无有效计时');
   const missing=g.n>g.priced;
   const badge=svg('svg',{viewBox:'0 0 20 20','aria-hidden':'true'});
   badge.append(svg('circle',{cx:10,cy:10,r:8}),svg('path',{d:missing||!g.n?'M10 6v5M10 14h.01':'M6 10l3 3 5-6'}));
@@ -236,7 +239,8 @@ function row(g,total,tint) {
   const summary=el('summary');
   const line=el('span','line');
   const name=el('b','',g.name);
-  name.title=g.name;
+  const speed='输出速度 '+(g.speedText && g.speedText!=='—'?g.speedText+' Token/s':'—');
+  name.title=g.n?[g.name,speed,g.speedHint].filter(Boolean).join('\n'):g.name;
   const price=el('span','money'+(!g.priced?' missing':''),estimate(g));
   const chevron=svg('svg',{class:'chev',viewBox:'0 0 16 16','aria-hidden':'true'});
   chevron.append(svg('path',{d:'M2 5l6 6 6-6'}));
@@ -256,6 +260,7 @@ function row(g,total,tint) {
   note.append(el('b','',g.name));
   if(g.id==='')note.append(el('p','','包含非 Bot 调用和缺少可靠 Bot 关联的请求，均计入总量。'));
   if(g.n)note.append(el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
+    el('p','',[speed,g.speedHint].filter(Boolean).join(' · ')),
     el('p','',g.priced?'已计价 '+format.format(g.priced)+' 次 · '+exact(g.usd):'暂无可用价格'));
   else note.append(el('p','','所选时段没有归属到此 Bot 的请求。'));
   if(g.standard)note.append(el('p','',format.format(g.standard)+' 次按内置价估算'));

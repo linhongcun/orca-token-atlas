@@ -107,6 +107,30 @@ test('Starts cached, coalesces refresh, opens both views and transmits sanitized
   await h.cmd('atlas.refresh');await h.settle()
   assert.deepEqual(h.history(),[['native-3',30],['native-3',30]])
 })
+test('Panel and status tooltip share output timing across groups regardless of pricing',async t=>{
+  const h=harness(t)
+  h.collect=(scope,days)=>{
+    const data=sample(h.clock,days,scope)
+    const [,,,output,,,first,duration]=data.columns
+    output.set([300,200])
+    first.set([1000,500,0])
+    duration.set([3000,2500,0])
+    return data
+  }
+  await h.launch();await h.settle()
+  const {total,models,sources,bots}=await h.summary()
+  assert.equal(total.priced,1)
+  assert.equal(total.speed.n,2)
+  assert.equal(total.speed.ms,4000)
+  assert.deepEqual(bots[0].speed,total.speed)
+  assert.deepEqual(models.map(g=>g.speed.n),[1,1])
+  assert.deepEqual(sources.map(g=>g.speedText),models.map(g=>g.speedText))
+  assert.equal(total.speedText,'125.0')
+  assert(h.bar().tooltip.includes('输出速度 '+total.speedText))
+  assert(h.bar().tooltip.includes(total.speedHint))
+  assert(!h.bar().text.includes('Token/s'))
+  assert.equal((await h.summary('yesterday')).total.speedText,'—')
+})
 test('A stable warning still allows a day refresh. Changes in coverage or permissions reload history',async t=>{
   const h=harness(t)
   let key='a'.repeat(24), warnings=['Unconfigured account']

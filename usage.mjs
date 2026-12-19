@@ -2,6 +2,7 @@ import {gzip, gzipSync, gunzipSync} from 'node:zlib';
 import {promisify} from 'node:util';
 import {botLabels,validDimensions} from './editor/bridge.js';
 import {PRICE_UNIT,isSweQuote,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
+import {speedStats,addSpeed,speedText,speedHint} from './editor/speed.js';
 
 export const DAY=86400, UNKNOWN=0xffffffff, PART=512*1024;
 export const midnight=t=>Math.floor((t+28800)/DAY)*DAY-28800;
@@ -53,10 +54,11 @@ export function ratesFrom(value){
   return new Map(Array.isArray(value)?value.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&e[0].length<=512&&validRate(e[1])):[]);
 }
 function group(name){
-  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0};
+  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0,speed:speedStats()};
 }
-function add(g,tokens,input,cache,price,origin,list){
-  g.n++;g.tokens+=tokens;g.input+=input;g.cache+=cache;
+function add(g,input,output,cache,price,origin,list,first,duration,status){
+  g.n++;g.tokens+=input+output;g.input+=input;g.cache+=cache;
+  addSpeed(g.speed,output,first,duration,status);
   if(price===NO_PRICE)return;
   g.priced++;g.usd+=price;
   if(origin===1)g.manual++;
@@ -73,7 +75,7 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
   const start=midnight(ts)-(range==='yesterday'?1:len-1)*DAY,stop=start+len*DAY;
   const total=group('全部'),byModel=new Map(),bySource=new Map(),byBot=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
   if(data){
-    const {header:h,columns:[T,D,I,O,C,W]}=data;
+    const {header:h,columns:[T,D,I,O,C,W,F,L]}=data;
     for(const [id,name] of botLabels(h.bots))byBot.set(id,{id,...group(name)});
     // Resolve the directory once per dimension, never once per request. Unlinked
     // requests can come from non-Bot sessions or from missing session metadata.
@@ -83,12 +85,12 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
     for(let i=0;i<h.n;i++){
       if(T[i]<start)break;
       if(T[i]>=stop)continue;
-      const d=D[i],[src,model]=h.dims[d],input=I[i]+C[i]+W[i],tokens=input+O[i];
+      const d=D[i],[src,model,,status]=h.dims[d],input=I[i]+C[i]+W[i],tokens=input+O[i];
       const origin=origins[i],usd=values[i],list=origin>=2?sweListCost(I[i],O[i],C[i]):0;
-      add(total,tokens,input,C[i],usd,origin,list);
-      add(named(byModel,model),tokens,input,C[i],usd,origin,list);
-      add(named(bySource,h.sources[src]),tokens,input,C[i],usd,origin,list);
-      add(botGroups[d],tokens,input,C[i],usd,origin,list);
+      add(total,input,O[i],C[i],usd,origin,list,F[i],L[i],status);
+      add(named(byModel,model),input,O[i],C[i],usd,origin,list,F[i],L[i],status);
+      add(named(bySource,h.sources[src]),input,O[i],C[i],usd,origin,list,F[i],L[i],status);
+      add(botGroups[d],input,O[i],C[i],usd,origin,list,F[i],L[i],status);
       hours[Math.floor((T[i]-start)/3600)%24]+=tokens;
       days[Math.floor((T[i]-start)/DAY)]+=tokens;
     }
@@ -97,6 +99,7 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
   const models=ranked(byModel),sources=ranked(bySource),bots=ranked(byBot);
   for(const g of [total,...models,...sources,...bots]){
     g.usd/=PRICE_UNIT;g.sweList/=PRICE_UNIT;g.sweUsd/=PRICE_UNIT;
+    g.speedText=speedText(g.speed);g.speedHint=speedHint(g.speed);
   }
   const {begin=0,at=0,warnings=[]}=data?.header??{};
   return {total,models,sources,bots,hours,days,begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
@@ -114,6 +117,7 @@ export function statusItem(summary,mode){
   if(!at||uncovered)text=busy?'用量更新中':error?'用量读取失败':'今日待更新';
   else if(error||summary.warnings.length)text='! '+text;
   const tooltip=['Token Atlas · 今天（北京时间）',uncovered?'暂无今日快照':token+' · '+g.n.toLocaleString('en-US')+' 次请求 · 预估 '+fee,
+      at&&!uncovered&&g.n?'输出速度 '+(g.speedText&&g.speedText!=='—'?g.speedText+' Token/s':'—')+' · '+g.speedHint:'',
       g.swe?'SWE-2.1 · '+SWE_MODES[summary.sweMode]+' · Pro / Max / Teams 本地可免额外费用':'',
       g.n>g.priced?(g.n-g.priced)+' 次未计价':'',at?'快照 '+clock(at):'',busy?'正在更新…':interval?'每 '+interval+' 分钟刷新':'手动刷新',
       error,...summary.warnings,'点击查看侧栏'].filter(Boolean).join('\n');

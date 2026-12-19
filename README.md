@@ -1,14 +1,14 @@
 <div align="center">
   <img src="icon.png" width="64" height="64" alt="">
   <h1>Token Atlas for Orca</h1>
-  <p>在 Orca 里按 Bot 和模型查看 Token 用量、预估费用与请求明细。</p>
+  <p>在 Orca 里按 Bot 和模型比较 Token 用量、输出速度与预估费用。</p>
   <p><strong>macOS</strong> · 本地直读 · 无需 Magpie · 最长可查 365 天</p>
-  <p><a href="https://orca.dev/plugins/linhongcun/orca-token-atlas">Orca 插件目录</a> · <a href="#安装">安装</a> · <a href="#按-bot-查看用量">Bot 排行</a> · <a href="#查询近一年">年度趋势</a> · <a href="#费用怎么算">模型费用</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="https://github.com/linhongcun/orca-token-atlas/releases/latest">最新版本</a></p>
+  <p><a href="https://orca.dev/plugins/linhongcun/orca-token-atlas">Orca 插件目录</a> · <a href="#安装">安装</a> · <a href="#查看输出速度">输出速度</a> · <a href="#按-bot-查看用量">Bot 排行</a> · <a href="#查询近一年">年度趋势</a> · <a href="#费用怎么算">模型费用</a> · <a href="#隐私与权限">隐私与权限</a> · <a href="https://github.com/linhongcun/orca-token-atlas/releases/latest">最新版本</a></p>
 </div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview-light.png" width="100%" alt="今日用量概览，顶部显示 Token、请求、费用、缓存命中率和平均首字耗时，下方按小时和模型拆分用量">
+  <img src="docs/screenshots/overview-light.png" width="100%" alt="今日用量概览，顶部显示 Token、请求、费用、缓存命中率、首字耗时和输出速度，下方按小时和模型拆分用量">
 </picture>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude Code 和 Pi** 本地会话，包括 Orca 托管的 Devin 账号。无需切换账号或改动现有的自动切换策略。
 
-- **状态栏**显示今天的 Token 总量和预估费用。点击即可打开侧栏，查看用量高峰和模型排行。
+- **状态栏**显示今天的 Token 总量和预估费用。悬停查看输出速度，点击打开侧栏查看用量高峰和模型排行。
 - **完整看板**默认显示今天，每 5 分钟刷新。点选图表中的某个时段，可查看对应请求，按 Bot、来源和模型筛选后导出 CSV。
 - **主题**默认跟随 Orca。右上角可切换浅色或深色，侧栏和其他看板标签页同步更新。
 
@@ -70,16 +70,30 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 </details>
 
-### 升级到 v2.3
+### 升级到 v2.4
 
 已安装的用户请在 **设置 → 插件** 中检查更新。通过 GitHub 安装的用户也可运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
 
-v2.3.1 更新了 Orca 目录的封面、截图和使用说明。与 v2.3.0 相比，统计逻辑和权限保持不变。
+v2.4 直接使用本地记录中已有的输出 Token 和计时信息计算速度。已有快照也能查看，无需重新授权或额外采集。
 
 v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Magpie 兼容模式。插件设置只保留「自动刷新」和「今日状态栏」。
 
 - **已使用本地直读**的用户无需重新选择工具。
 - **此前只用过兼容模式**的用户，请先在看板或侧栏[选择工具](#数据来源)。首次建立索引可能需要几分钟。旧快照文件会保留，实时看板不会把旧缓存与本地记录相加。仅在 Magpie 网关中记录的调用不计入，显示的总量和费用可能变化。
+
+## 查看输出速度
+
+点击 **用量概览 → 输出速度**，查看分时速度和模型排行。鼠标移到柱形上可查看该时段的速度和样本数，点击可进入请求明细。先筛选 Bot、来源或模型，就能只看对应的记录。
+
+![深色输出速度面板，分别展示扣除首字等待和含等待估算的速度，使用模拟数据](docs/screenshots/speed-dark.png)
+
+**Token/s** 表示每秒输出多少 Token。看板只统计正常完成、有输出且总耗时至少 0.5 秒的有效记录。
+
+- **扣除首字等待**。用这组请求的输出 Token 总数除以各次首字后耗时之和。例如两次分别用 1 秒输出 150 个、3 秒输出 90 个，合计每秒输出 60 个。
+- **含等待估算（≈）**。缺少首字计时，或首字后不足 0.5 秒时，短时间内集中返回的内容会让速度虚高。这些请求单独按输出 Token 总数除以总耗时估算。某个分组没有第一类样本时，概览和表格才回退到估算值。
+- **无有效计时（—）**。缺少总耗时、首字计时不早于结束时间、无输出、失败或取消的请求不参与速度汇总。原有用量和费用统计不受影响。
+
+模型、Bot、来源对比和请求明细均可按输出速度排序。CSV 末尾附有「输出速度 (Token/s)」和「速度口径」，无有效计时时留空。部分工具（如 Codex）的耗时可能包含工具执行或等待时间。比较模型时，建议选择相同来源和计时口径，结合样本数一起看。
 
 ## 按 Bot 查看用量
 

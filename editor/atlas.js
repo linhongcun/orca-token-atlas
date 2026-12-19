@@ -3,8 +3,10 @@ import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
 import {appearanceController} from './appearance.js';
 import {botIndex} from './bots.js';
 import {trendTimeline,daySpan,calendarLayout,modelsInBin} from './trend.js';
+import {addSpeed,speedStats,speedValue,speedText,speedBasis,speedHint} from './speed.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
+ speed:'M3.2 18a10 10 0 1 1 17.6 0H3.2ZM12 14l5-6m-7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5.8 10l1.6 1M12 5v2',
  bot:'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 7V3H9M8.5 12v3m7-3v3M1 12v4m22-4v4',
  coin:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M15 8.5c-.55-.7-1.65-1-3-1-3.8 0-4.1 4-.1 4.5 4.1.5 3.7 4.5.1 4.5-1.5 0-2.65-.45-3.4-1.35M12 5.7v12.6',
  upload:'M12 16V3L7 8M12 3l5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
@@ -493,8 +495,9 @@ function paintTheme(mode,scheme){
  root.dataset.theme=scheme;
  ribbons();
 }
-function sum(){return {usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
+function sum(){return {speed:speedStats(),usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
 function add(g,r,total){
+ addSpeed(g.speed,O[r],F[r],L[r],dim(r)[3]);
  if(P[r]!==NA){
   g.priced++;g.usd+=P[r];
   if(origins[r]===1)g.manual++;
@@ -514,7 +517,7 @@ function scope(){
  const ok=H.dims.map(([s,m,,status,route],d)=>botOK(d)&&sourceOK(s)&&routeOK(route)&&matchModel(m)&&(st.view!==2||st.status==='all'||st.status===status));
  const indexes=H.dims.map(([s,m,,,route],d)=>({source:s,agent:agentIdx[s],route:routes.indexOf(route),model:modelIDs[m],bot:bots.byDim[d]}));
  const a=sum(),by={source:H.sources.map(sum),model:models.map(sum),agent:agents.map(sum),route:routes.map(sum),bot:bots.names.map(sum)};
- const bins=ranges.map(({start,end})=>({start,end,total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
+ const bins=ranges.map(({start,end})=>({start,end,speed:speedStats(),total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
  const calendar=period==='month';
  const heat=Array.from({length:calendar?0:Math.min(7,days)},()=>Array(24).fill(0));
  const heatMissing=heat.map(row=>row.slice()),heatCount=heat.map(row=>row.slice()),ids=[],sessions=new Set();
@@ -526,6 +529,7 @@ function scope(){
   if(bots.enabled)add(by.bot[ix.bot],i,total);
   add(dayList[di],i,total);if(S[i])sessions.add(S[i]);ids.push(i);
   const val=st.metric===0?total:st.metric===1?1:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[byDay?byDay[di]:Math.floor(off/secs)];
+  addSpeed(b.speed,O[i],F[i],L[i],dim(i)[3]);
   b.count++;b.total+=val;b.values[key]=(b.values[key]||0)+val;
   if(!calendar){
    const hd=days>7?(Math.floor((start+offset)/day)+di+3)%7:di,hh=Math.floor(off/hr)%24;
@@ -570,6 +574,55 @@ function toolbar(){
  $('#toolbar').innerHTML='<h1>'+NAV[view][1]+'</h1><div class="filters"><div class="range">'+ranges.map(([n,f,t],i)=>'<button data-preset="'+i+'" data-from="'+f+'" data-to="'+t+'" class="'+active(match===i)+'" title="'+(f===t?date(asTime(f)):date(asTime(f))+' – '+date(asTime(t)))+'">'+n+'</button>').join('')+'<button data-act="calendar" class="custom '+active(match<0)+'" aria-label="自定义日期" title="自定义日期">'+icon('calendar')+(match<0?md(asTime(st.from))+(days>1?' – '+md(asTime(st.to)):''):'')+'</button></div>'+botSelector+sel('source','layers',sourceName(st.source),'按来源筛选',!all)+sel('model','box',modelName(st.model),'按模型筛选',!mod)+'<button data-act="export" class="ctrl export" title="导出筛选后的请求 CSV" aria-label="导出 CSV" '+(!R.a.n?'disabled':'')+'>'+icon('download')+'<span>导出</span></button></div>';
  $('#footer').innerHTML='<div class="row">'+icon('lock')+(live?'Orca · '+sourceTitle()+' · '+syncLabel():'本地文件快照')+' · 北京时间 <time>'+date(R.start)+(R.days>1?' 至 '+date(R.end-day):'')+'</time></div><button data-act="info">统计口径与更新方法 '+icon('info')+'</button>';
 }
+const rateNote='优先用输出 Token 总数除以各请求首字后的耗时之和。没有首字计时，或首字后不足 0.5 秒时，改用包含等待的总耗时估算（≈），两组分开统计。仅计入有输出、总耗时至少 0.5 秒且计时有效的正常请求。';
+const requestSpeed=r=>addSpeed(speedStats(),O[r],F[r],L[r],dim(r)[3]);
+const rateLabel=s=>speedBasis(s)?speedText(s)+' Token/s':'—';
+const speedCell=s=>'<td class="speedCell" title="'+esc(speedHint(s))+'">'+esc(rateLabel(s))+'</td>';
+const rateTip=s=>speedBasis(s)?'<div class="tipSpeed">输出速度 <b>'+esc(rateLabel(s))+'</b> · '+full(s.n||s.estimatedN)+' 次计时</div>':'';
+function speedKPI(s){
+ const n=s.n||s.estimatedN,v=speedValue(s);
+ const value=v>=10000?(s.n?'':'≈')+short(v,1):speedText(s);
+ return '<div class="kpi speedTile" data-symbol="speed" data-help="'+esc(speedHint(s))+'｜点击查看分时速度与模型排行">'+
+  '<button data-act="speed"><span class="label">'+icon('speed')+'输出速度 '+icon('next')+'</span>'+
+  '<span class="value">'+esc(value)+(n?'<small>Token/s</small>':'')+'</span>'+
+  '<span class="sub">'+(n?(s.n?'首字后':'含等待')+' · '+full(n)+' 次':'暂无有效计时')+'</span></button></div>';
+}
+function speedReport(estimated=!R.a.speed.n&&!!R.a.speed.estimatedN){
+ const s=R.a.speed, count=s=>estimated?s.estimatedN:s.n, rate=s=>speedValue(s,estimated);
+ const n=count(s), amount=estimated?s.estimatedTokens:s.tokens, ms=estimated?s.estimatedMs:s.ms;
+ const tabs=switcher('speed-mode',[['扣除首字等待'],['含等待估算']],Number(estimated));
+ const ranked=R.by.model.map((g,i)=>({i,n:count(g.speed),v:rate(g.speed),speed:g.speed}))
+  .filter(k=>k.n).sort((a,b)=>b.v-a.v||b.n-a.n);
+ const rows=ranked.map(k=>'<button class="speedRow" data-drill="model,'+k.i+'" title="查看 '+esc(models[k.i])+' 的请求">'+
+  '<span>'+dot(palette.model[k.i])+esc(models[k.i])+'</span><i><i style="width:'+100*k.v/ranked[0].v+'%;background:'+palette.model[k.i]+'"></i></i>'+
+  '<small>'+full(k.n)+' 次</small><b>'+esc(speedText(k.speed,estimated))+'</b>'+icon('next')+'</button>').join('');
+ const peak=Math.max(0,...R.bins.map(b=>rate(b.speed)||0));
+ const bars=R.bins.map((b,i)=>{
+  if(!count(b.speed))return '<span aria-hidden="true"></span>';
+  const label=intervalTitle(b)+' · '+speedText(b.speed,estimated)+' Token/s · '+full(count(b.speed))+' 次';
+  return '<button data-speed-bin="'+i+'" aria-label="'+esc(label)+'"><i style="height:'+rate(b.speed)/peak*100+'%"></i></button>';
+ }).join('');
+ const legend=date(R.start)+(R.days>1?' – '+date(R.end-day):'')+' · '+full(n)+' 次计时';
+ const summary='<div class="speedSummary"><div><b>'+esc(speedText(s,estimated))+'</b> Token/s</div><span>'+legend+'<br>'+full(amount)+' 输出 Token / '+full(ms/1000)+' 秒</span></div>';
+ const labels=R.bins.map((b,i)=>{
+  const label=R.period==='month'?md(b.start).slice(0,2)+' 月':R.days===1?hm(b.start):md(b.start);
+  const every=Math.ceil(R.bins.length/5);
+  return i%every?'':'<span style="left:'+(100*(i+.5)/R.bins.length)+'%">'+label+'</span>';
+ }).join('');
+ const graph='<div class="speedBars">'+bars+'</div><div class="speedTicks">'+labels+'</div><div class="speedPeriod" aria-live="polite"></div>';
+ const modelsTable='<div class="speedHeading"><b>模型排行</b><span>计时次数 · Token/s</span></div>'+rows;
+ const empty='<div class="infobox">当前筛选下没有'+(estimated?'需要估算':'可扣除首字等待')+'的请求。</div>';
+ dialogue('输出速度','<div class="speedReport">'+tabs+(n?summary+graph+modelsTable:empty)+
+  '<p>'+rateNote+'部分记录包含工具执行时间，速度仅反映本地请求体验。</p></div>');
+ if(n){
+  const caption=$('.speedPeriod'),chart=$('.speedBars');
+  const hint='峰值 '+(estimated?'≈':'')+full(+peak.toFixed(1))+' Token/s · 点击柱形查看该时段请求';
+  const indicate=e=>{caption.textContent=e.target.closest('button')?.getAttribute('aria-label')||hint};
+  chart.onpointerover=chart.onfocusin=indicate;
+  chart.onpointerleave=chart.onfocusout=()=>{caption.textContent=hint};
+  caption.textContent=hint;
+ }
+}
 function kpis(){
  let a=R.a,q=parts(a.t),unit=(v,u)=>v+'<small>'+u+'</small>';
  const tile=(ico,name,main,txt,tip)=>'<div class="kpi" data-symbol="'+ico+'" data-help="'+esc(tip)+'"><div class="label">'+icon(ico)+name+'</div><div class="value">'+main+'</div><div class="sub">'+txt+'</div></div>';
@@ -578,7 +631,8 @@ function kpis(){
  tile('wave','请求次数',full(a.n),R.sessions?'涉及 '+full(R.sessions)+' 个会话':R.a.n?'未提供会话标识':'暂无记录','有记录的调用 '+full(a.n)+'｜包含失败 '+a.fail+' 次、取消 '+a.can+' 次｜无会话标识的请求不计入会话数')+
  costKPI(a)+
  tile('cache','缓存命中率',a.i+a.c+a.w?unit((100*a.c/(a.i+a.c+a.w)).toFixed(2),'%'):'—','缓存读取 '+short(a.c),'缓存读取 ÷ 全部输入｜全部输入含新输入、缓存读取和写入')+
- tile('clock','平均首字耗时',a.fc?unit((a.f/a.fc/1000).toFixed(2),'s'):'—',full(a.fc)+' 次计时','从发出请求到收到首个 Token｜仅统计有首字耗时的请求｜全程平均耗时 '+elapsed(a.l/a.lc))+'</div>'
+ tile('clock','平均首字耗时',a.fc?unit((a.f/a.fc/1000).toFixed(2),'s'):'—',full(a.fc)+' 次计时','从发出请求到收到首个 Token｜仅统计有首字耗时的请求｜全程平均耗时 '+elapsed(a.l/a.lc))+
+ speedKPI(a.speed)+'</div>'
 }
 function ribbons(){
  const c=$('#ribbon');if(!c||!c.clientWidth||!c.clientHeight)return;
@@ -838,9 +892,9 @@ function idleBots(){
 function comparison(){
  const isModel=R.kind==='model',sort=st.agSort||R.metric,dir=st.agSort?st.agDir:-1;
  const isBot=R.kind==='bot';
- const fields=[['',labels[R.kind]],['',costMode()?'费用趋势':st.metric?'请求趋势':'Token 趋势'],['t','Token 总量'],['n','请求次数'],['usd','预估费用'],['avg','单次 Token'],['cache','缓存命中率'],['first','平均首字'],['o','输出'],['fail','失败'],['','']];
+ const fields=[['',labels[R.kind]],['',costMode()?'费用趋势':st.metric?'请求趋势':'Token 趋势'],['t','Token 总量'],['n','请求次数'],['usd','预估费用'],['avg','单次 Token'],['cache','缓存命中率'],['first','平均首字'],['speed','输出速度'],['o','输出'],['fail','失败'],['','']];
  const headers=fields.map(([key,label],j)=>'<th class="'+(j<2?'left':'')+'">'+(key?'<button data-order="'+key+'" class="'+(sort===key?'sorted':'')+'">'+label+icon(sort!==key?'sort':dir===1?'asc':'desc')+'</button>':label)+'</th>').join('');
- const value=g=>sort==='usd'&&!g.priced?NaN:sort==='avg'?g.t/g.n:sort==='cache'?g.c/(g.c+g.i+g.w):sort==='first'?g.f/g.fc:g[sort];
+ const value=g=>sort==='usd'&&!g.priced?NaN:sort==='avg'?g.t/g.n:sort==='cache'?g.c/(g.c+g.i+g.w):sort==='first'?g.f/g.fc:sort==='speed'?speedValue(g.speed):g[sort];
  const ordered=R.list.slice().sort(({g:a},{g:b})=>{
    const x=value(a),y=value(b);
    return !isFinite(x)||!isFinite(y)?Number(isFinite(y))-Number(isFinite(x)):dir*(x-y)
@@ -850,7 +904,7 @@ function comparison(){
   const g=k.g,id=R.kind+','+k.i;
   const item=R.kind==='source'?sourceHTML(k.i):'<span class="srcLabel">'+esc(k.name)+'</span>';
   const volume=(t)=>'<td title="'+full(g[t])+(t==='n'?' 次':' Token')+'"><strong>'+(t==='n'?full(g[t]):short(g[t]))+'</strong>'+(t===R.metric?'<small class="ratio">'+pct(g[t],main)+'</small>':'')+'</td>';
-  return '<tr><td class="left"><button class="byName" data-group="'+id+'" title="筛选 '+esc(k.name)+'">'+dot(k.c)+'<span>'+item+'</span></button></td><td>'+spark(k)+'</td>'+volume('t')+volume('n')+costCell(g)+'<td>'+full(Math.round(g.t/g.n))+'</td><td>'+pct(g.c,g.i+g.c+g.w,2)+'</td><td title="'+full(g.fc)+' 次计时">'+elapsed(g.f/g.fc)+'</td><td title="'+full(g.o)+'">'+short(g.o)+'</td><td class="'+(g.fail?'hasFail':'')+'">'+full(g.fail)+'</td><td><div class="actions"><button class="expand" aria-expanded="false" data-expand>更多指标 '+icon('down')+'</button><button data-cross="'+id+'">'+(isModel?'看来源':'看模型')+'</button><button data-drill="'+id+'">明细 '+icon('next')+'</button></div></td></tr>';
+  return '<tr><td class="left"><button class="byName" data-group="'+id+'" title="筛选 '+esc(k.name)+'">'+dot(k.c)+'<span>'+item+'</span></button></td><td>'+spark(k)+'</td>'+volume('t')+volume('n')+costCell(g)+'<td>'+full(Math.round(g.t/g.n))+'</td><td>'+pct(g.c,g.i+g.c+g.w,2)+'</td><td title="'+full(g.fc)+' 次计时">'+elapsed(g.f/g.fc)+'</td>'+speedCell(g.speed)+'<td title="'+full(g.o)+'">'+short(g.o)+'</td><td class="'+(g.fail?'hasFail':'')+'">'+full(g.fail)+'</td><td><div class="actions"><button class="expand" aria-expanded="false" data-expand>更多指标 '+icon('down')+'</button><button data-cross="'+id+'">'+(isModel?'看来源':'看模型')+'</button><button data-drill="'+id+'">明细 '+icon('next')+'</button></div></td></tr>';
  }).join('');
  const title=isBot?'Bot 排行':labels[R.kind]+'用量';
  const tabs=isModel||isBot?'':switcher('split',[['来源'],['Agent'],['记录方式']],st.split);
@@ -917,12 +971,19 @@ function heatPanel(){
  return '<section class="panel heatPanel"><div class="hd"><h2>调用热力图</h2><span class="muted">'+(R.days<=7?'按小时':'按星期和小时累计')+' · '+(metrics[st.metric][0])+'</span></div>'+peak+'<div class="heat '+(R.days<5?'compact':'')+'">'+cells+axes+'</div>'+heatScale()+'</section>';
 }
 function daily(){
- let rows=R.dayList.map((g,i)=>R.start+i*day>H.at?'<tr><td class="left">'+date(R.start+i*day)+'</td><td colspan="10" class="muted">尚未采集</td></tr>': '<tr><td class="left">'+date(R.start+i*day)+'</td><td>'+full(g.n)+'</td>'+costCell(g)+'<td>'+full(g.i)+'</td><td>'+full(g.c)+'</td><td>'+full(g.w)+'</td><td>'+full(g.o)+'</td><td><strong>'+full(g.t)+'</strong></td><td>'+pct(g.c,g.c+g.i+g.w,2)+'</td><td>'+elapsed(g.f/g.fc)+'</td><td><button data-day="'+(i+st.from)+'">明细 '+icon('next')+'</button></td></tr>').reverse().join('');
- return '<section class="panel tablepanel daily"><div class="hd"><h2>每日用量</h2><span class="muted">含缓存 · 北京时间</span></div><div class="scroll"><table><thead><tr><th class="left">日期</th><th>请求数</th><th>预估费用</th><th>新输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>Token 总量</th><th>命中率</th><th>平均首字</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'
+ let rows=R.dayList.map((g,i)=>R.start+i*day>H.at?'<tr><td class="left">'+date(R.start+i*day)+'</td><td colspan="11" class="muted">尚未采集</td></tr>': '<tr><td class="left">'+date(R.start+i*day)+'</td><td>'+full(g.n)+'</td>'+costCell(g)+'<td>'+full(g.i)+'</td><td>'+full(g.c)+'</td><td>'+full(g.w)+'</td><td>'+full(g.o)+'</td><td><strong>'+full(g.t)+'</strong></td><td>'+pct(g.c,g.c+g.i+g.w,2)+'</td><td>'+elapsed(g.f/g.fc)+'</td>'+speedCell(g.speed)+'<td><button data-day="'+(i+st.from)+'">明细 '+icon('next')+'</button></td></tr>').reverse().join('');
+ return '<section class="panel tablepanel daily"><div class="hd"><h2>每日用量</h2><span class="muted">含缓存 · 北京时间</span></div><div class="scroll"><table><thead><tr><th class="left">日期</th><th>请求数</th><th>预估费用</th><th>新输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>Token 总量</th><th>命中率</th><th>平均首字</th><th>输出速度</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'
 }
 const pageSize=25;
-const COLS=[['time','时间'],['','来源 / Agent'],['','模型'],['total','Token 总量'],['usd','预估费用'],['input','新输入'],['cache','缓存读写'],['out','输出'],['first','首字耗时'],['duration','总耗时'],['','状态']];
+const COLS=[['time','时间'],['','来源 / Agent'],['','模型'],['total','Token 总量'],['usd','预估费用'],['input','新输入'],['cache','缓存读写'],['out','输出'],['first','首字耗时'],['duration','总耗时'],['speed','输出速度'],['','状态']];
 function sortRows(){
+ if(st.sort==='speed'){
+  // Compute once per visible request, not for every pair in the sort.
+  const values=new Float64Array(N);
+  for(const i of R.ids)values[i]=speedValue(requestSpeed(i));
+  R.ids.sort((a,b)=>Number.isNaN(values[a])-Number.isNaN(values[b])||st.dir*(values[a]-values[b])||0);
+  return
+ }
  const fn={time:i=>T[i],total:tok,usd:i=>P[i],input:i=>I[i],out:i=>O[i],cache:i=>C[i]+W[i],first:i=>F[i],duration:i=>L[i]}[st.sort];
  if(st.sort==='time'){if(st.dir===1)R.ids.reverse()}else R.ids.sort((a,b)=>st.sort==='usd'&&(P[a]===NA||P[b]===NA)?Number(P[a]===NA)-Number(P[b]===NA):st.dir*(fn(a)-fn(b)));
 }
@@ -939,7 +1000,7 @@ function rowHTML(){
   let [s,m,,state]=dim(r);
   const slot=bots.byDim[D[r]],label=esc(bots.names[slot]);
   const botCell=bots.enabled?'<td class="left">'+dot(palette.bot[slot])+'<span class="srcLabel" title="'+label+'">'+label+'</span></td>':'';
-  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="展开请求">'+stamp(T[r])+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+dot(modelColors[m])+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td><td><span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span></td></tr>';
+  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="展开请求">'+stamp(T[r])+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+dot(modelColors[m])+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td>'+speedCell(requestSpeed(r))+'<td><span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span></td></tr>';
  }).join('')
 }
 function pager(){
@@ -952,8 +1013,8 @@ function dialogue(title,body){
  if(!d.open)d.showModal();d.scrollTop=0;
 }
 function request(r){
- let [s,m,e,status,route]=dim(r);
- const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],...(bots.enabled?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),['时间',date(T[r])+' '+stamp(T[r]).slice(6)],['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],['请求状态',status],['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)],['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])]];
+ let [s,m,e,status,route]=dim(r),speed=requestSpeed(r);
+ const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],...(bots.enabled?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),['时间',date(T[r])+' '+stamp(T[r]).slice(6)],['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],['请求状态',status],['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)],['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])],['输出速度',rateLabel(speed)+(speedBasis(speed)?' · '+speedBasis(speed):'')]];
  dialogue('请求详情','<div class="infobox"><b>'+full(tok(r))+' Token</b></div>'+pairs.map(([k,v])=>'<div class="row"><span>'+k+'</span><b>'+esc(v)+'</b></div>').join('')+'<button class="ctrl main" data-pair="'+s+','+modelIDs[m]+'">筛选同来源和模型的请求</button>')
 }
 function info(){
@@ -962,6 +1023,7 @@ function info(){
  const legacy=routes.includes('Magpie 网关')?'此快照含有网关记录，未计入网关在本地拒绝的请求。':'';
  dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div>'+
   '<h3>如何更新？</h3><p>'+source+'</p>'+
+  '<h3>如何计算输出速度？</h3><p>'+rateNote+'点击概览中的「输出速度」查看两个口径的分时变化和模型排行。</p>'+
   '<h3>如何查看 Bot 用量？</h3><p>检测到 Orca Bot 后可按 Bot 筛选或对比。每次请求最多归入一个 Bot。普通会话和无法可靠归属的请求计入「未归属」，选择「仅看 Bot」可排除这部分。Agent 表示发起调用的工具。</p>'+
   '<h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。'+legacy+'</p>'+
   '<h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p>'+
@@ -1047,10 +1109,12 @@ async function download(){
  toast('正在生成 CSV…');
  const sourceLabel=imported?'CSV':H.native?'本地会话':'Magpie',fields=[T,D,I,O,C,W,F,L,S,H,P,origins],dateStart=date(R.start),dateEnd=date(R.end-day);
  const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s};
- const pieces=['\ufeff时间 (UTC+8),Agent,来源,记录方式,模型,推理强度,Token 总量,新输入,缓存读取,缓存写入,输出,首字耗时 (ms),总耗时 (ms),状态,预估费用 (USD),计价来源'+(bots.enabled?',Bot':'')+'\r\n'];
+ const pieces=['\ufeff时间 (UTC+8),Agent,来源,记录方式,模型,推理强度,Token 总量,新输入,缓存读取,缓存写入,输出,首字耗时 (ms),总耗时 (ms),状态,预估费用 (USD),计价来源'+(bots.enabled?',Bot':'')+',输出速度 (Token/s),速度口径\r\n'];
  const ids=R.ids.slice(),directory=bots;
  for(let j=0;j<ids.length;j+=10000){
-  const [T,D,I,O,C,W,F,L,S,H,P,origins]=fields; let s=ids.slice(j,j+10000).map(r=>{const [src,m,e,state,route]=H.dims[D[r]];return [iso(T[r]).slice(0,19).replace('T',' '),H.agents[src],H.sources[src],route,m,e,I[r]+C[r]+O[r]+W[r],I[r],C[r],W[r],O[r],F[r]||'',L[r]||'',state,P[r]===NA?'':priceString(P[r]),P[r]===NA?'未计价':SWE_SOURCE[origins[r]]||sourceLabel,...(directory.enabled?[directory.names[directory.byDim[D[r]]]]:[])].map(quote).join(',')}).join('\r\n');
+  const [T,D,I,O,C,W,F,L,S,H,P,origins]=fields; let s=ids.slice(j,j+10000).map(r=>{const [src,m,e,state,route]=H.dims[D[r]];
+   const speed=addSpeed(speedStats(),O[r],F[r],L[r],state);
+   return [iso(T[r]).slice(0,19).replace('T',' '),H.agents[src],H.sources[src],route,m,e,I[r]+C[r]+O[r]+W[r],I[r],C[r],W[r],O[r],F[r]||'',L[r]||'',state,P[r]===NA?'':priceString(P[r]),P[r]===NA?'未计价':SWE_SOURCE[origins[r]]||sourceLabel,...(directory.enabled?[directory.names[directory.byDim[D[r]]]]:[]),speedBasis(speed)?+speedValue(speed).toPrecision(8):'',speedBasis(speed)].map(quote).join(',')}).join('\r\n');
   pieces.push(s+'\r\n');await new Promise(res=>setTimeout(res,0))
  }
  const data=new Blob(pieces,{type:'text/csv;charset=utf-8;'});
@@ -1090,10 +1154,10 @@ function tipFor(el,x,y){
   const mark=$('#mark');mark.setAttribute('opacity','.7');mark.setAttribute('x',el.getAttribute('x'));
   const time=intervalTitle(b);
   const active=R.kind==='model'?modelsInBin(R.keys,b.values):R.keys;
-  const limit=R.kind==='model'?Math.min(18,Math.max(2,Math.floor((innerHeight-142)/25))):active.length;
+  const limit=R.kind==='model'?Math.min(18,Math.max(2,Math.floor((innerHeight-170)/25))):active.length;
   const more=active.length>limit?'<div class="tipMore">还有 '+(active.length-limit)+' 个模型，点击「'+distributionLabel()+'」</div>':'';
   const rows=active.slice(0,limit).map(k=>'<div class="row">'+dot(k.c)+'<span>'+esc(k.name)+'</span><b>'+binLabel(b,k)+'</b></div>').join('');
-  tooltip('<div class="tt">'+time+'</div><div class="big">'+binTotal(b)+'</div>'+rows+more,x,y,b)
+  tooltip('<div class="tt">'+time+'</div><div class="big">'+binTotal(b)+'</div>'+rateTip(b.speed)+rows+more,x,y,b)
  }else if(d.help){
   tooltip(d.help.split('｜').map(s=>'<div>'+esc(s)+'</div>').join(''),x,y)
  }else if(d.heatDay){
@@ -1102,7 +1166,7 @@ function tipFor(el,x,y){
   const detail=g.n?values.map((v,i)=>i===st.metric?'':'<div class="row">'+metrics[i][0]+'<b>'+v+'</b></div>').join('')+
    (missing(g)?'<div class="row">'+full(missing(g))+' 次未计价</div>':''):'';
   tooltip('<div class="tt">'+date(t)+' · '+week[(new Date((t+offset)*1000).getUTCDay()+6)%7]+'</div>'+
-   '<div class="big">'+dayValue(g,t)+'</div>'+detail,x,y);
+   '<div class="big">'+dayValue(g,t)+'</div>'+rateTip(g.speed)+detail,x,y);
  }else if(d.cell){
   let [j,i]=d.cell.split(',').map(Number);tooltip('<div class="tt">'+heatName(j)+' · '+pad(i)+':00 – '+pad(i+1)+':00</div><div class="big">'+heatText(j,i)+'</div>',x,y)
  }else if(d.slice!==undefined){let k=R.keys[d.slice];tooltip('<div class="tt">'+esc(k.name)+'</div><div class="big">'+(costMode()?totalCost(k.g):metricText(k.v))+'</div>'+pct(k.v,R.a[R.metric],2),x,y)}
@@ -1177,10 +1241,18 @@ document.addEventListener('click',ev=>{
  }
  if(d.act==='history'){if(!R)st.preset=4;requestYear();return}
  if(d.act==='sync'){refreshLive(ev.shiftKey);return}
+ if(d.act==='speed'){speedReport();return}
+ if(d.speedMode!==undefined){
+  speedReport(d.speedMode==='1');
+  $('#modal [data-speed-mode="'+d.speedMode+'"]').focus({preventScroll:true});return
+ }
  if(d.menu){menu(el);return}
  hidePop();hideTip();
  if(dlg.open&&!el.closest('form'))dlg.close();
  if(d.expand!==undefined){const expanded=el.closest('tr').classList.toggle('expanded');el.setAttribute('aria-expanded',String(expanded));return}
+ if(d.speedBin!==undefined){
+  const b=R.bins[+d.speedBin];if(b)drill([b.start,b.end],{sort:'speed',dir:-1});return
+ }
  if(d.act==='costs'){costs();return}
  if(d.rate!==undefined){editPrice(+d.rate);return}
  if(d.unrate!==undefined){savePrices(models[+d.unrate],null);return}

@@ -282,7 +282,7 @@ td.costCell{color:var(--green)}
 .tablepanel .hd .group{flex-wrap:wrap}
 .compare .scroll{max-height:470px}
 .compare th{position:sticky;top:0;z-index:1;box-shadow:0 1px var(--line)}
-.compare td,.compare th{padding:11px 10px}
+.compare td,.compare th{padding:11px 8px}
 .compare td:first-child,.compare th:first-child{padding-left:24px}
 .compare td:last-child,.compare th:last-child{padding-right:24px}
 .compare tr:hover td{background:var(--slight)}
@@ -356,7 +356,7 @@ dialog .ctrl.main,.pending .ctrl.main{color:var(--action-ink);background:var(--a
 .compare tr.expanded td:nth-child(n+5):not(:last-child){display:flex;flex-direction:column;font-size:12px;padding:5px 0 9px}
 .compare tr.expanded td:nth-child(5),.compare tr.expanded td:nth-child(8){text-align:left}
 .compare tr.expanded td:before{color:var(--muted);font-size:11px;margin-bottom:2px}
-.compare td:nth-child(5):before{content:"单次 Token"}.compare td:nth-child(6):before{content:"缓存命中率"}.compare td:nth-child(7):before{content:"平均首字"}.compare td:nth-child(8):before{content:"输出"}.compare td:nth-child(9):before{content:"失败"}
+
 }
 .pending{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding-block:clamp(45px,8vw,105px)}
 .pending .accIcon{--c:var(--violet);width:48px;height:48px;border-radius:15px}
@@ -366,12 +366,18 @@ dialog .ctrl.main,.pending .ctrl.main{color:var(--action-ink);background:var(--a
 .notice.stale span{flex:1 1 70%}
 .snapshot.stale .live{background:#eaa33b;box-shadow:0 0 0 4px #eaa33b20}
 
-.kpis{grid-template-columns:1.15fr .96fr 1.06fr 1fr 1fr}
-.kpi{padding-inline:clamp(16px,1.8vw,32px)}
-.kpi .value{font-size:clamp(31px,2.82vw,43px)}
-.kpi .sub{font-size:clamp(11px,1vw,13px)}
-.kpi .widePrice{font-size:clamp(21px,2.22vw,34px);margin-block:16px 14px;letter-spacing:-1px}
-.priceTile button{display:flex;align-items:start;flex-direction:column;gap:0;width:100%;text-align:left;color:var(--hero-price)}
+.kpis{grid-template-columns:1.16fr .94fr 1.13fr .93fr .94fr 1fr}
+.kpi{padding-inline:clamp(12px,1.28vw,21px)}
+.kpi .value{font-size:clamp(24px,2.45vw,37px)}
+.kpi .sub{font-size:clamp(11px,.92vw,12.5px)}
+.kpi .widePrice{font-size:clamp(19px,1.88vw,28px);margin-block:15px 13px;letter-spacing:-.8px}
+.priceTile button,.speedTile button{display:flex;align-items:start;flex-direction:column;gap:0;width:100%;text-align:left;color:var(--hero-price)}
+.speedTile{--symbol:var(--hero-activity)}
+.speedTile button{color:var(--symbol)}
+.speedTile button .label .icon:last-child{width:14px}
+.speedTile:has(button:hover){background:color-mix(in srgb,var(--symbol) 6%,transparent)}
+.speedTile button:hover .label{color:var(--symbol)}
+.speedTile .value small{font-size:12px;letter-spacing:0}
 .priceTile button:hover .value{color:var(--hero-price-hover)}
 .priceTile button .label .icon{color:var(--hero-price)}
 .priceTile button .label .icon:last-child{width:14px}
@@ -462,29 +468,31 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 .plot:has(.empty){display:flex;flex-direction:column;align-items:center;justify-content:center}
 .plot .empty{margin:0;padding:16px}
 @media(max-width:1150px){
-.kpi{padding-inline:15px}.kpi .value{font-size:30px}.kpi .widePrice{font-size:23px}.kpi .sub{font-size:11px}
-.kpi .label{font-size:13px;gap:5px}
+.kpi .label{font-size:12px;gap:5px}
 .rank.showPrice{font-size:12px;gap:6px;grid-template-columns:8px minmax(0,1fr) auto auto 38px}
 .inlineCost{font-size:11px;min-width:42px}
 }
-@media(max-width:980px){
-.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1080px){
+.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 .kpis canvas{inset:auto auto 0 0;height:92px;opacity:.38}
-.kpi.priceTile button{justify-content:flex-start}
-.priceTile{grid-column:1/-1;grid-row:2;padding:15px 19px;border-top:1px solid var(--hero-rule);background:var(--hero-tail)}
-.priceTile button{display:flex;flex-direction:row;align-items:center;gap:16px}
-.priceTile .value,.priceTile .widePrice{margin:0;font-size:24px;letter-spacing:-.6px}
-.priceTile .sub{margin-left:auto}
-.kpis .priceTile:before{display:none}
-.kpi:not(.priceTile){padding-block:20px}
+.kpi{padding:17px 20px}
+.kpi .value{font-size:30px;margin-block:7px 6px}
+.kpi .widePrice{font-size:24px;margin-block:11px 9px}
+.kpi+.kpi:nth-of-type(4):before{display:none}
+}
+@media(max-width:980px){
 .account .tot b{font-size:12px}
 }
 @media(max-width:810px){
+.kpi+.kpi:nth-of-type(3):before{display:block}
+.kpi{padding:15px}
+}
+@media(max-width:680px){
 .kpis{grid-template-columns:1fr 1fr}
-.kpi:not(.priceTile){padding:16px 19px}
-.priceTile{grid-row:3;padding:14px 19px}
-.priceTile .label .icon:last-child{display:none}
-.kpi:nth-of-type(4):before{display:none}
+.kpi+.kpi:nth-of-type(4):before{display:block}
+.kpi+.kpi:nth-of-type(odd):before{display:none}
+}
+@media(max-width:810px){
 .compare .hd .group:first-child{grid-template-columns:auto 1fr auto}
 .compare .hd .group:first-child .muted{grid-column:1/-1}
 .compare .costButton{justify-self:start}
@@ -493,21 +501,21 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 .rank.showPrice{grid-template-columns:9px minmax(0,1fr) auto auto 40px}
 }
 @media(max-width:580px){
-.kpi:not(.priceTile){padding:16px 13px}
+.kpi{padding:16px 13px}
 .kpis canvas{height:115px;opacity:.32}
 .kpi .value{letter-spacing:-1px}
 .priceNotice{display:grid;grid-template-columns:16px 1fr;align-items:start;gap:4px 7px}
 .priceNotice>.icon{margin-top:2px}
 .priceNotice button{grid-column:2;margin:0;justify-self:start}
 .priceNotice span{font-size:11.5px}
-.priceTile{padding-inline:13px}.priceTile button{gap:8px;flex-wrap:wrap}
-.priceTile .label{font-size:12px}.priceTile .label .icon:first-child{width:20px;height:20px}
-.priceTile .value{font-size:22px}.priceTile .widePrice{font-size:18px}.priceTile .sub{font-size:10px}
+.kpi .value{font-size:clamp(22px,6.8vw,29px)}
+.kpi .widePrice{font-size:clamp(17px,5vw,23px)}
+.speedTile .value small{font-size:10px}
 .kpi .sub{font-size:10.5px}
 .kpi .label{font-size:12px}
 .trend .seg button,.compare .seg button{padding-inline:7px}
 .trend .hd .group{gap:4px}.trend .seg.layout button{width:25px}
-.compare tr.expanded td:nth-child(5):before{content:"预估费用"}.compare tr.expanded td:nth-child(6):before{content:"单次 Token"}.compare tr.expanded td:nth-child(7):before{content:"缓存命中率"}.compare tr.expanded td:nth-child(8):before{content:"平均首字"}.compare tr.expanded td:nth-child(9):before{content:"输出"}.compare tr.expanded td:nth-child(10):before{content:"失败"}
+.compare tr.expanded td:nth-child(5):before{content:"预估费用"}.compare tr.expanded td:nth-child(6):before{content:"单次 Token"}.compare tr.expanded td:nth-child(7):before{content:"缓存命中率"}.compare tr.expanded td:nth-child(8):before{content:"平均首字"}.compare tr.expanded td:nth-child(9):before{content:"输出速度"}.compare tr.expanded td:nth-child(10):before{content:"输出"}.compare tr.expanded td:nth-child(11):before{content:"失败"}
 .compare tr:not(.expanded) td.costCell{display:flex!important;text-align:left;align-items:center;gap:6px;grid-column:1/-1;padding:0 0 5px}
 .compare tr:not(.expanded) td.costCell:before{content:"预估费用";color:var(--muted);font-size:11px}
 .compare .hd .group:last-child{flex-wrap:wrap}
@@ -517,11 +525,11 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 .billTop b{font-size:18px}
 }
 @media(max-width:379px){
-.kpi:not(.priceTile){padding-inline:9px}
+.kpi{padding-inline:9px}
 .kpi .sub{font-size:9.5px}
-.priceTile button{display:grid;grid-template-columns:1fr auto;gap:2px 6px}
-.priceTile .value{grid-column:2;grid-row:1/3}
-.priceTile .sub{margin-left:28px}
+.kpi .label{gap:3px;font-size:11px}
+.kpi .value{font-size:22px}
+.kpi .widePrice{font-size:16px}
 .trend .seg button,.compare .seg button{padding-inline:4px;font-size:11px}
 .trend .hd h2{font-size:14px}
 .trend .hd{gap:3px}
@@ -636,6 +644,42 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
  .periodRows .rank:not(.showPrice){gap:6px;grid-template-columns:9px minmax(0,1fr) auto}
  .periodRows .rank:not(.showPrice) .pct{grid-column:3}
  .periodRows .rank:not(.showPrice) :is(.dot,.who){grid-row:1/3}
+}
+.speedCell{font-variant-numeric:tabular-nums}
+.tipSpeed{margin:0 0 5px;font-size:12px;color:var(--muted)}
+.tipSpeed b{color:var(--txt);font-weight:600}
+dialog:has(.speedReport){width:min(565px,94%)}
+.speedReport .seg{width:100%;display:flex;margin-bottom:16px}
+.speedReport .seg button{flex:1;padding:0 4px}
+.speedSummary,.speedHeading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.speedSummary{color:var(--violet);font-weight:600}
+.speedSummary b{font-size:32px;letter-spacing:-1px}
+.speedSummary span,.speedHeading span,.speedPeriod,.speedRow small{font-size:12px;color:var(--muted);text-align:right;font-weight:400}
+.speedBars{display:flex;height:85px;gap:2px;margin-top:12px;border-bottom:1px solid var(--line);background:linear-gradient(var(--line) 1px,transparent 1px) 0 0/100% 50%}
+.speedBars>*{flex:1;min-width:0;align-items:end;border-radius:3px}
+.speedBars button i{width:100%;max-width:25px;min-height:2px;background:linear-gradient(var(--series-0),var(--violet));border-radius:4px 4px 0 0;opacity:.84}
+.speedBars button:is(:hover,:focus-visible){background:var(--purple-bg)}
+.speedBars button:is(:hover,:focus-visible) i{opacity:1}
+.speedTicks{position:relative;height:21px;font-size:11px;color:var(--muted);margin-top:4px}
+.speedTicks span{position:absolute;white-space:nowrap;transform:translateX(-50%)}
+.speedTicks span:first-child{left:0!important;transform:none}
+.speedPeriod{text-align:center;margin:6px 0 17px;min-height:18px}
+.speedHeading{border-bottom:1px solid var(--line);padding:4px 0 10px}
+.speedRow{display:grid;grid-template-columns:minmax(0,1.5fr) 1fr 65px 72px 14px;gap:9px;width:100%;padding:11px 0;text-align:right;font-size:13px}
+.speedRow:hover{background:var(--slight)}
+.speedRow span{text-align:left;overflow:hidden;text-overflow:ellipsis;font-weight:550}
+.speedRow span .dot{margin-right:7px}
+.speedRow>i,.speedRow>i i{display:block;height:6px;border-radius:8px;background:var(--soft)}
+.speedRow>i i{min-width:2px}
+.speedRow .icon{width:14px;color:var(--muted)}
+.speedReport p{font-size:12px;line-height:1.7;margin:12px 0 0;padding:12px 14px;background:var(--slight);border-radius:10px}
+@media(max-width:530px){
+.speedSummary{flex-direction:column;gap:0}
+.speedSummary span{text-align:center}
+.speedRow{grid-template-columns:minmax(0,1fr) 54px auto 14px;gap:6px}
+.speedRow>i{display:none}
+.speedPeriod{min-height:36px}
+.speedRow b{min-width:46px}
 }
 </style>
 </head>
