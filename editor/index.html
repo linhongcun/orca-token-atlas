@@ -621,6 +621,22 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
  .filters:has([data-menu=bot]){gap:5px}
  .filters:has([data-menu=bot]) .ctrl{padding-inline:4px;gap:2px}
 }
+.manyModels .legend,.manyModels .share .ranking,.periodRows{overflow-y:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 36%,transparent) transparent}
+.manyModels .legend{max-height:76px;align-content:flex-start}
+.manyModels .share .ranking{max-height:175px}
+.manyModels .rank,.periodRows .rank{flex:none}
+#tip{width:max-content;max-width:min(350px,calc(100vw - 16px))}
+#tip .row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#tip .tipMore{margin-top:8px;padding-top:7px;border-top:1px solid var(--line);color:var(--violet)}
+#modelPeriod{width:100%;padding:9px 11px;background:var(--soft);border:1px solid var(--line);border-radius:9px;cursor:pointer;font-size:13px}
+.periodSummary{margin:10px 0}
+.periodRows{max-height:55vh;gap:4px}
+.periodRows .rank .who{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:580px){
+ .periodRows .rank:not(.showPrice){gap:6px;grid-template-columns:9px minmax(0,1fr) auto}
+ .periodRows .rank:not(.showPrice) .pct{grid-column:3}
+ .periodRows .rank:not(.showPrice) :is(.dot,.who){grid-row:1/3}
+}
 </style>
 </head>
 <body>

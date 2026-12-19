@@ -2,7 +2,7 @@
 import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
 import {appearanceController} from './appearance.js';
 import {botIndex} from './bots.js';
-import {trendTimeline,daySpan,calendarLayout} from './trend.js';
+import {trendTimeline,daySpan,calendarLayout,modelsInBin} from './trend.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
  bot:'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 7V3H9M8.5 12v3m7-3v3M1 12v4m22-4v4',
@@ -541,8 +541,8 @@ function scope(){
  const metric=['t','n','usd'][st.metric];
  const ranked=k=>by[k].map((g,i)=>({i,v:g[metric],n:g.n,t:g.t,name:sets[k][i],c:palette[k][i],g})).filter(o=>o.n).sort((a,b)=>b.v-a.v||(costMode()?Number(!!b.g.priced)-Number(!!a.g.priced):0)||b.n-a.n);
  const list=ranked(kind);
- let keys=list.slice(0,4);
- if(list.length>4){
+ let keys=list;
+ if(kind!=='model'&&list.length>4){
   const top=list.slice(0,3),other=sum();
   for(const {g} of list.slice(3))for(const key of ['n','t','usd','priced','manual','swe','sweList','sweUsd'])other[key]+=g[key];
   const choices=kind==='bot'?[3,4,6,7]:[3,5,4,6];
@@ -677,10 +677,12 @@ function render(){
 const none=(s='当前条件下没有调用记录')=>'<div class="empty">'+icon('bars')+s+'</div>';
 const switcher=(type,options,cur)=>'<div class="seg '+(type==='mode'?'layout':'')+'">'+options.map(([n,ic],i)=>'<button data-'+type+'="'+i+'" aria-label="'+n+'" title="'+n+'" class="'+active(cur===i)+'" aria-pressed="'+(cur===i)+'">'+(ic?icon(ic):n)+'</button>').join('')+'</div>';
 const linkKey=k=>k.i<0?'data-act="distribution"':'data-group="'+R.kind+','+k.i+'"';
+const manyModels=()=>R.kind==='model'&&R.keys.length>4;
+const distributionLabel=()=>R.kind==='model'&&R.period==='month'?'按月查看':'查看全部';
 function charts(){
  let cap=(R.kind==='bot'?'Bot ':labels[R.kind])+'分布 <small class="shareBasis">'+(costMode()?'费用':st.metric?'请求':'Token')+' 占比</small>',group=R.kind==='bot'?'个分组':'个'+(R.kind==='route'?'途径':labels[R.kind]);
  const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
- return '<div class="split"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">查看全部 '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
+ return '<div class="split'+(manyModels()?' manyModels':'')+'"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">'+distributionLabel()+' '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
 }
 function rank(k,j){
  const g=k.g;
@@ -706,6 +708,8 @@ function donut(group){
  return '<div class="diagram"><svg viewBox="0 0 164 164" role="img" aria-label="用量分布">'+path+'</svg><div class="center"><b>'+R.list.length+'</b><span>'+group+'</span></div></div>';
 }
 function binValue(b,k){return k.i>=0?b.values[k.name]||0:b.total-R.keys.slice(0,3).reduce((t,o)=>t+(b.values[o.name]||0),0)}
+const binTotal=b=>costMode()?(b.missing&&b.missing===b.count?'未计价':dollarsFor(b.total)+(b.missing?'+':'')):metricText(b.total);
+const binLabel=(b,k)=>costMode()?priceAt(b,k):full(binValue(b,k));
 const num=n=>Math.round(n*100)/100;
 function bucketLabel([start,end]){
  if(R.period!=='fixed')return daySpan(start,end);
@@ -762,20 +766,31 @@ function drawChart(){
    }
    body+='</g>';
   }
-  if(t<=H.at)hits+='<rect class="hit" role="button" tabindex="0" aria-label="'+intervalTitle(b)+'，'+(costMode()&&b.missing&&b.missing===b.count?'未计价':metricText(b.total))+'，查看明细" data-bin="'+i+'" x="'+(xx-step/2)+'" width="'+step+'" y="0" height="'+(base+9)+'"/>';
+  if(t<=H.at)hits+='<rect class="hit" role="button" tabindex="0" aria-label="'+intervalTitle(b)+'，'+binTotal(b)+'，查看明细" data-bin="'+i+'" x="'+(xx-step/2)+'" width="'+step+'" y="0" height="'+(base+9)+'"/>';
  }
  if(st.mode){
+  const dense=manyModels();
   for(let [j,k] of R.keys.entries()){
-   let pts=R.bins.flatMap((b,i)=>b.start<=H.at?[[x(i),y(binValue(b,k))]]:[]);if(!pts.length)continue;
-   let d='M'+pts[0].join(' ');
-   for(let i=1;i<pts.length;i++){
-    let [a,b]=pts[i-1],[c,d2]=pts[i],m=(a+c)/2;
-    d+='C'+m+' '+b+' '+m+' '+d2+' '+c+' '+d2;
+   let d='',dots='',prev;
+   for(const [i,b] of R.bins.entries()){
+    if(b.start>H.at)break;
+    // Leave gaps between runs of activity instead of stacking inactive models at zero.
+    if(dense&&(!Object.hasOwn(b.values,k.name)||costMode()&&b.counts[k.name]===b.gaps[k.name])){prev=null;continue}
+    const px=x(i),py=y(binValue(b,k));
+    if(prev){
+     const m=(prev.x+px)/2;
+     d+='C'+m+' '+prev.y+' '+m+' '+py+' '+px+' '+py;
+    }else d+='M'+px+' '+py;
+    prev={x:px,y:py};
+    dots+='<circle cx="'+px+'" cy="'+py+'" r="'+(dense?3.3:2.6)+'" fill="'+k.c+'" stroke="var(--paper)" stroke-width="1"/>';
    }
-   defs+='<linearGradient id="wash'+j+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+k.c+'" stop-opacity=".14"/><stop offset="1" stop-color="'+k.c+'" stop-opacity="0"/></linearGradient>';
-   body+='<g data-series="'+j+'"><path d="'+d+'L'+pts[pts.length-1][0]+' '+base+'H'+pts[0][0]+'Z" fill="url(#wash'+j+')"/><path d="'+d+'" fill="none" stroke="'+k.c+'" stroke-width="2.5" stroke-linecap="round"/>';
-   for(const [a,b] of pts)body+='<circle cx="'+a+'" cy="'+b+'" r="2.6" fill="'+k.c+'" stroke="var(--paper)" stroke-width="1"/>';
-   body+='</g>';
+   if(!d)continue;
+   body+='<g data-series="'+j+'">';
+   if(!dense){
+    defs+='<linearGradient id="wash'+j+'" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+k.c+'" stop-opacity=".14"/><stop offset="1" stop-color="'+k.c+'" stop-opacity="0"/></linearGradient>';
+    body+='<path d="'+d+'L'+prev.x+' '+base+'H'+x(0)+'Z" fill="url(#wash'+j+')"/>';
+   }
+   body+='<path d="'+d+'" fill="none" stroke="'+k.c+'" stroke-width="2.5" stroke-linecap="round"/>'+dots+'</g>';
   }
  }
  el.innerHTML='<svg role="group" class="chart" aria-label="用量趋势，选择时间段查看请求" viewBox="0 0 '+w+' '+h+'"><defs>'+defs+'</defs>'+lines+'<rect id="mark" fill="var(--purple-bg)" y="4" x="0" width="'+step+'" height="'+(base-3)+'" rx="4" opacity="0"/>'+body+hits+'</svg>';
@@ -970,7 +985,28 @@ function calendar(){
  dialogue('自定义日期','<p>可选范围为 '+min+' 至 '+max+'，含首尾两天。'+note+'</p><form id="dates"><div class="datepair">'+[st.from,st.to].map(d=>Math.min(last,Math.max(first,d))).map((d,i)=>'<label>'+(i?'结束日期':'起始日期')+'<input type="date" name="d'+i+'" min="'+min+'" max="'+max+'" value="'+date(asTime(d))+'" required></label>').join('')+'</div><p id="dateerr" style="color:var(--bad)"></p><button class="ctrl main" type="submit">应用范围</button></form>')
 }
 function distribution(){
- dialogue((R.kind==='bot'?'Bot ':labels[R.kind])+'分布','<p style="margin-bottom:13px">共 '+(costMode()?totalCost(R.a):metricText(R.a[R.metric]))+'。选择一项以筛选看板。</p>'+R.list.map(k=>rank(k)).join(''))
+ const periods=R.kind==='model'&&R.bins.length>1;
+ const selector=periods?'<select id="modelPeriod" aria-label="选择统计时段"><option value="">'+(R.period==='month'?'全部月份':'全部时段')+'</option>'+
+  R.bins.map((b,i)=>b.count?'<option value="'+i+'">'+intervalTitle(b)+'</option>':'').reverse().join('')+'</select>':'';
+ dialogue((R.kind==='bot'?'Bot ':labels[R.kind])+'分布',selector+
+  '<p class="periodSummary" aria-live="polite"></p><div class="periodRows ranking"></div>');
+ const select=$('#modelPeriod'),summary=$('.periodSummary'),rows=$('.periodRows');
+ function showPeriod(){
+  const b=select?.value?R.bins[+select.value]:null;
+  const items=b?modelsInBin(R.list,b.values):R.list;
+  const total=b?binTotal(b):costMode()?totalCost(R.a):metricText(R.a[R.metric]);
+  summary.textContent=(R.kind==='model'?items.length+' 个模型 · ':'')+total+(b?'。点击模型查看该时段的请求。':'。选择一项以筛选看板。');
+  rows.innerHTML=items.map(k=>{
+   if(!b)return rank(k);
+   const value=binLabel(b,k);
+   const share=value==='未计价'?'—':pct(binValue(b,k),b.total);
+   return '<button class="rank" data-drill="model,'+k.i+'" data-period="'+select.value+'">'+dot(k.c)+
+    '<span class="who">'+esc(k.name)+'</span><span class="num">'+value+'</span><span class="pct">'+share+'</span></button>';
+  }).join('');
+  rows.scrollTop=0;
+ }
+ if(select)select.onchange=showPeriod;
+ showPeriod();
 }
 function hidePop(){$('#popover').innerHTML='';$$('[data-menu][aria-expanded=true]').forEach(e=>e.setAttribute('aria-expanded','false'))}
 function menu(el){
@@ -1029,12 +1065,15 @@ async function download(){
   }catch{toast('保存失败，请检查目标文件夹的写入权限后重试')}
  };
 }
+let currentBin;
 function hideTip(){
+ currentBin=null;
  const tip=$('#tip');if(tip.firstChild)tip.replaceChildren();
  const m=$('#mark');if(m)m.setAttribute('opacity','0')
 }
-function tooltip(html,x,y){
- const tip=$('#tip');tip.innerHTML=html;
+function tooltip(html,x,y,bin=null){
+ const tip=$('#tip');currentBin=bin;
+ if(html!==null)tip.innerHTML=html;
  tip.style.left=Math.max(8,x+tip.offsetWidth+24>innerWidth?x-tip.offsetWidth-14:x+14)+'px';
  tip.style.top=Math.max(8,Math.min(y+14,innerHeight-tip.offsetHeight-12))+'px'
 }
@@ -1047,9 +1086,14 @@ function tipFor(el,x,y){
  const d=el.dataset;
  if(d.bin!==undefined){
   const b=R.bins[+d.bin];
+  if(currentBin===b)return tooltip(null,x,y,b);
   const mark=$('#mark');mark.setAttribute('opacity','.7');mark.setAttribute('x',el.getAttribute('x'));
   const time=intervalTitle(b);
-  tooltip('<div class="tt">'+time+'</div><div class="big">'+(costMode()?(b.missing&&b.missing===b.count?'未计价':dollarsFor(b.total)+(b.missing?'+':'')):metricText(b.total))+'</div>'+R.keys.map(k=>'<div class="row">'+dot(k.c)+esc(k.name)+'<b>'+(costMode()?priceAt(b,k):full(binValue(b,k)))+'</b></div>').join(''),x,y)
+  const active=R.kind==='model'?modelsInBin(R.keys,b.values):R.keys;
+  const limit=R.kind==='model'?Math.min(18,Math.max(2,Math.floor((innerHeight-142)/25))):active.length;
+  const more=active.length>limit?'<div class="tipMore">还有 '+(active.length-limit)+' 个模型，点击「'+distributionLabel()+'」</div>':'';
+  const rows=active.slice(0,limit).map(k=>'<div class="row">'+dot(k.c)+'<span>'+esc(k.name)+'</span><b>'+binLabel(b,k)+'</b></div>').join('');
+  tooltip('<div class="tt">'+time+'</div><div class="big">'+binTotal(b)+'</div>'+rows+more,x,y,b)
  }else if(d.help){
   tooltip(d.help.split('｜').map(s=>'<div>'+esc(s)+'</div>').join(''),x,y)
  }else if(d.heatDay){
@@ -1169,7 +1213,10 @@ document.addEventListener('click',ev=>{
   let field=kind==='agent'?'source':kind,id=kind==='agent'?restrictAgent(i):i;
   if(kind==='agent'&&st.source!=='all'&&H.sources.every((s,j)=>!sourceOK(j)||agentIdx[j]===+i))id=st.source;
   if(d.group){update({[field]:id===st[field]?'all':id},true);return}
-  if(d.drill){drill(null,{[field]:id});return}
+  if(d.drill){
+   const b=R.bins[d.period];
+   drill(b?[b.start,b.end]:null,{[field]:id});return
+  }
   update({[field]:id,view:kind==='model'?1:3,split:0,agSort:null},true);return
  }
 

@@ -1,5 +1,12 @@
 const hour=3600, day=24*hour, zone=8*hour;
 
+// A recorded request can have zero tokens, a zero price or no price at all.
+// Presence in the bucket, not its value or annual rank, decides membership.
+export function modelsInBin(models,values){
+  return models.filter(k=>Object.hasOwn(values,k.name))
+    .sort((a,b)=>values[b.name]-values[a.name]);
+}
+
 // Boundaries are Unix seconds, clipped to [start,end) at Beijing midnight.
 // Days are indexed once so the row loop never constructs Date objects.
 export function trendTimeline(start,end,at){

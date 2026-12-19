@@ -1,8 +1,22 @@
 import { assert, test } from 'orca/testing'
-import { calendarLayout, daySpan, trendTimeline } from './trend.js'
+import { calendarLayout, daySpan, modelsInBin, trendTimeline } from './trend.js'
 
 const day=86400
 const midnight=(s:string)=>Date.parse(s+'T00:00:00+08:00')/1000
+
+test('Monthly model breakdown keeps earlier models outside the annual leaders',()=>{
+  const models=Array.from({length:34},(_,i)=>({name:'model-'+i}))
+  const amounts=Object.assign(Object.create(null),{'model-33':550,'model-8':120,'model-10':400})
+  const july=modelsInBin(models,amounts)
+  assert.deepEqual(july,[models[33],models[10],models[8]])
+  assert.equal(models[0].name,'model-0')
+  assert.deepEqual(modelsInBin(models,{}),[])
+})
+
+test('Keep present zero and unpriced models separate from absent ones, even for unusual names',()=>{
+  const models=['toString','free','no rate','unknown'].map(name=>({name}))
+  assert.deepEqual(modelsInBin(models,{free:0,'no rate':0,unknown:3}),[models[3],models[1],models[2]])
+})
 
 test('Heatmap preserves all 365 Beijing dates, including the first partial week and leap day',()=>{
   const start=midnight('2023-12-20'),end=midnight('2024-12-19')
