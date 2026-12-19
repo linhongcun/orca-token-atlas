@@ -18,3 +18,6 @@ class Call(NamedTuple):
     cost: str = ''
     source: str = ''
     request: str = ''
+    # Optional legacy counter identities, hashed in the private index only.
+    checkpoint: str = ''
+    parent_checkpoint: str = ''

@@ -167,6 +167,8 @@ def _usage(obj):
 
 def _parse(lines, fallback):
     session = model = effort = turn = ''
+    fork = counter_owner = ''
+    explicit_models, unresolved = {}, {}
     contexts, responses, timings, turns = {}, {}, {}, {}
     rows = []
     last_ms = start_ms = 0
@@ -177,11 +179,18 @@ def _parse(lines, fallback):
             if not session:
                 session = _text(p.get('session_id')) or _text(p.get('id')) or fallback
                 model = _text(p.get('model'))
+                parent = _text(p.get('forked_from_id'))
+                # Forks can retain the parent's session_id. Only their thread
+                # id identifies the child and its own subsequent counters.
+                counter_owner = (_text(p.get('id')) if parent or p.get('parent_thread_id') else session)
+                if parent and parent != counter_owner and p.get('parent_thread_id') in (None, '', parent):
+                    fork = parent
             continue
         sub = p.get('type') if kind == 'event_msg' else ''
         if sub == 'thread_settings_applied':
             settings = p.get('thread_settings')
             if isinstance(settings, dict):
+                fork = ''
                 model = _text(settings.get('model')) or model
             continue
         if kind == 'turn_context' or sub == 'task_started':
@@ -192,7 +201,11 @@ def _parse(lines, fallback):
             if sub == 'task_started':
                 start_ms = _time(line.get('timestamp'))
             else:
-                model = _text(p.get('model')) or model
+                fork = ''
+                declared = _text(p.get('model'))
+                if declared and _text(p.get('turn_id')):
+                    explicit_models.setdefault(turn, set()).add(declared)
+                model = declared or model
                 effort = _text(p.get('effort'))
             contexts[turn] = model, effort
             continue
@@ -208,6 +221,7 @@ def _parse(lines, fallback):
         if not ms:
             continue
         is_count = sub == 'token_count'
+        checkpoint = parent_checkpoint = ''
         if is_count:
             info = p.get('info')
             if not isinstance(info, dict):
@@ -216,6 +230,12 @@ def _parse(lines, fallback):
             usage = _usage(info.get('last_token_usage'))
             if total is None or total == counter:
                 continue
+            if usage is not None and any(usage) and counter_owner:
+                # Old forks can replay counters under a new turn ID and clock.
+                # Only compare complete checkpoints with the declared parent.
+                checkpoint = repr((counter_owner, total, usage))
+                if fork and not model:
+                    parent_checkpoint = repr((fork, total, usage))
             if usage is None:
                 # On old clients a monotonic cumulative counter is the only
                 # signal. A lower total indicates a new counter epoch.
@@ -227,10 +247,10 @@ def _parse(lines, fallback):
                 continue
             # Copied turns in a fork can carry the same legacy checkpoint
             # under a new session ID. Preserve unrelated sessions without IDs.
-            request = 'checkpoint:' + repr((turn or session or fallback, ms, total))
-            active = turn
-            label = model
-            level = effort
+            active = _text(p.get('turn_id')) or turn
+            request = 'checkpoint:' + repr((active or session or fallback, ms, total))
+            label, level = contexts.get(active, ('', '')) if active != turn else (model, effort)
+            label = _text(p.get('model')) or _text(info.get('model')) or label
         else:
             if kind == 'compacted':
                 entry = p.get('latest_token_usage_record')
@@ -242,7 +262,7 @@ def _parse(lines, fallback):
             if not request or not usage or not any(usage):
                 continue
             active = _text(p.get('turn_id')) or turn
-            label, level = contexts.get(active, (model, effort))
+            label, level = contexts.get(active, (model, effort) if active == turn else ('', ''))
             label = _text(p.get('model')) or label
         inp, out, cached, written = usage
         if max(usage) > 0xffffffff:
@@ -250,19 +270,29 @@ def _parse(lines, fallback):
         duration = ms - max(last_ms, start_ms)
         call = Call(ms // 1000, 'codex', label, max(0, inp-cached-written), out, cached, written,
                     duration=duration if 0 < duration < 7200000 else 0,
-                    session=session or fallback, effort=level, request=request)
+                    session=session or fallback, effort=level, request=request,
+                    checkpoint=checkpoint, parent_checkpoint=parent_checkpoint)
         # Newer Codex emits both a response and a legacy counter. Only pair
         # complementary observations; equal usage on two responses is valid.
         if not is_count and request in responses:
             index, revision = responses[request]
             if ms > revision:
                 old = rows[index]
-                rows[index] = call._replace(ts=old.ts, duration=old.duration)
+                rows[index] = call._replace(ts=old.ts, duration=old.duration, model=call.model or old.model,
+                                            checkpoint=old.checkpoint if old[3:7] == call[3:7] else '')
+                if active and not rows[index].model:
+                    unresolved[index] = active
                 responses[request] = index, ms
             continue
         if pending and kind != 'compacted' and pending[:3] == (active, usage, not is_count):
+            # Preserve the response identity and the counter evidence in
+            # either event order. An identified response is not a fork copy.
+            response, count = (rows[-1], call) if is_count else (call, rows[-1])
+            rows[-1] = response._replace(duration=rows[-1].duration, model=response.model or count.model,
+                                         checkpoint=count.checkpoint)
+            if active and not rows[-1].model:
+                unresolved[len(rows)-1] = active
             if not is_count:
-                rows[-1] = call._replace(duration=rows[-1].duration)
                 responses[request] = len(rows)-1, ms
                 last_ms = ms
             pending = None
@@ -270,9 +300,17 @@ def _parse(lines, fallback):
         pending = (active, usage, is_count) if kind != 'compacted' else None
         if not is_count:
             responses[request] = len(rows), ms
+        if active and not call.model:
+            unresolved[len(rows)] = active
         turns[active] = None if active in turns else len(rows)
         rows.append(call)
         last_ms = ms
+    # A compaction snapshot may precede its own turn_context. Never borrow
+    # the next turn's model, or resolve a turn with conflicting declarations.
+    for index, active in unresolved.items():
+        declared = explicit_models.get(active)
+        if not rows[index].model and declared and len(declared) == 1:
+            rows[index] = rows[index]._replace(model=next(iter(declared)))
     for active, (first, duration) in timings.items():
         # Per-turn time to first token is attributable only for a sole call.
         index = turns.get(active)
@@ -318,19 +356,40 @@ def _files(home, profile, begin):
 def read(home, profile, begin, end, warn, cached):
     decoder = _Zstd()
     seen = set()
+    originals, forks = {}, []
     try:
         for path in _files(home, profile, begin):
             if path.suffix == '.zst' and not os.environ.get('ATLAS_NODE'):
                 warn('当前 Node 不支持 Zstandard，部分 Codex 归档未计入。')
                 continue
             try:
-                for call in cached('codex', path, lambda: _load(path, decoder, warn), key='v2'):
-                    if begin <= call.ts <= end and call.request not in seen:
-                        seen.add(call.request)
-                        yield call
+                candidates = []
+                for call in cached('codex', path, lambda: _load(path, decoder, warn), key='v3'):
+                    if not begin <= call.ts <= end or call.request in seen:
+                        continue
+                    if call.parent_checkpoint and not call.model:
+                        candidates.append(call)
+                        continue
+                    if call.checkpoint and call.model:
+                        originals[call.checkpoint] = min(call.ts, originals.get(call.checkpoint, call.ts))
+                    seen.add(call.request)
+                    yield call
+                if candidates:
+                    forks.append(candidates)
             except FileNotFoundError:
                 warn('部分 Codex 记录正在迁移，请稍后刷新。', incomplete=True)
             except OSError:
                 warn('部分 Codex 会话无法读取，请检查权限及压缩格式。', incomplete=True)
+        # The parent may sort after the child. A single coincident counter
+        # is not enough evidence of replay, especially on the first request.
+        for candidates in forks:
+            matches = {r.parent_checkpoint for r in candidates
+                       if originals.get(r.parent_checkpoint, end+1) <= r.ts}
+            for call in candidates:
+                if len(matches) >= 2 and originals.get(call.parent_checkpoint, end+1) <= call.ts:
+                    continue
+                if call.request not in seen:
+                    seen.add(call.request)
+                    yield call
     finally:
         decoder.close()

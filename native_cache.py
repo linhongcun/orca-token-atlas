@@ -56,6 +56,7 @@ def index(root, begin, end, warn, force=False):
         def label(v):
             return v if isinstance(v, str) and re.fullmatch(r'[\w.+:/ -]{1,75}', v) and not re.search(r'(^[/~]|://|/users/|sk-|[a-z0-9]{32,})',v,re.I) else ''
         return r._replace(session=digest(r.session), request=digest(r.request),
+                          checkpoint=digest(r.checkpoint), parent_checkpoint=digest(r.parent_checkpoint),
                           model=label(r.model), effort=label(r.effort),
                           cost=str(r.cost) if re.fullmatch(r'[+0-9.eE-]{1,32}',str(r.cost)) else '')
 

@@ -74,6 +74,160 @@ class Codex(unittest.TestCase):
         self.assertEqual([c[3:7] for c in rows],
                          [(66,10,30,4),(40,4,10,0),(66,10,30,4)])
 
+    @staticmethod
+    def checkpoints():
+        first = usage(), usage()
+        second = usage(230, 22, 65, 9), usage(130, 12, 35, 5)
+        third = usage(380, 37, 105, 15), usage(150, 15, 40, 6)
+        return first, second, third
+
+    def fork_files(self, relation, parent_at=1, copied=None):
+        parent, child = self.root/'rollout-parent.jsonl', self.root/'rollout-child.jsonl'
+        first, second, third = self.checkpoints()
+        parent.write_bytes(encode(META, CTX, count(parent_at, *first),
+                                  count(parent_at+1, *second), count(parent_at+2, *third)))
+        # Fork history has new timestamps and turn IDs. Even a matching third
+        # checkpoint after the child selects its own model is a real call.
+        prefix = (first, second) if copied is None else copied
+        child.write_bytes(encode(
+            event('session_meta', 10, id='child-thread', session_id='child-session', **relation),
+            event('event_msg', 10, type='task_started', turn_id='rewritten'),
+            *(count(11+i, *pair) for i, pair in enumerate(prefix)),
+            event('turn_context', 14, turn_id='new', model='child-model'),
+            count(15, *third)))
+        return parent, child
+
+    def test_fork_dedup_is_independent_of_read_order_and_cache(self):
+        for parent_first in (False, True):
+            with self.subTest(parent_first=parent_first):
+                relation = dict(forked_from_id='example-session')
+                if parent_first:
+                    relation['parent_thread_id'] = 'example-session'
+                parent, child = self.fork_files(relation)
+                paths = [parent, child] if parent_first else [child, parent]
+                with patch.object(codex, '_files', return_value=paths):
+                    rows = self.scan()
+                    with patch.object(codex, '_load', side_effect=AssertionError('cache miss')):
+                        self.assertEqual(self.scan(), rows)
+                self.assertCountEqual([(r.ts-EPOCH, r.model, r[3:7]) for r in rows], [
+                    (1, 'gpt-example', (66, 10, 30, 4)), (2, 'gpt-example', (90, 12, 35, 5)),
+                    (3, 'gpt-example', (104, 15, 40, 6)), (15, 'child-model', (104, 15, 40, 6))])
+                self.assertFalse(self.warnings)
+
+    def test_fork_retains_unmatched_checkpoint_even_after_two_matches(self):
+        first, second, _ = self.checkpoints()
+        changed = usage(280, 27, 80, 10), usage(50, 5, 15, 1)
+        self.fork_files(dict(forked_from_id='example-session'), copied=[first, second, changed])
+        rows = self.scan()
+        self.assertEqual(sorted(r.ts-EPOCH for r in rows), [1, 2, 3, 13, 15])
+        self.assertEqual([r[3:7] for r in rows if not r.model], [(34, 5, 15, 1)])
+
+    def test_fork_matches_parent_dual_format_in_both_orders(self):
+        first, second, _ = self.checkpoints()
+        parent, _ = self.fork_files(dict(forked_from_id='example-session'))
+        parent.write_bytes(encode(META, CTX, response(1, 'a', first[1]), count(1, *first),
+                                  count(2, *second), response(2, 'b', second[1])))
+        self.assertEqual(sorted(r.ts-EPOCH for r in self.scan()), [1, 2, 15])
+        # A short window without the originals cannot justify dropping a copy.
+        self.assertEqual(sorted(r.ts-EPOCH for r in self.scan(EPOCH+10)), [11, 12, 15])
+
+    def test_late_context_supersedes_unrelated_turn_and_old_index(self):
+        path = self.root/'rollout-late.jsonl'
+        snapshot = dict(response(2, 'copy')['payload'], turn_id='second')
+        lines = [META, CTX, event('compacted', 2, compaction_response_id='copy',
+                 latest_token_usage_record=snapshot),
+                 event('turn_context', 3, turn_id='second', model='new-model')]
+        path.write_bytes(encode(*lines))
+        with index(self.home/'cache', EPOCH, EPOCH+59, self.warnings.append) as cached:
+            old = codex._parse(lines, '')[0]._replace(model='')
+            list(cached('codex', path, lambda:[old], key='v2'))
+        self.assertEqual([r.model for r in self.scan()], ['new-model'])
+        with patch.object(codex, '_load', side_effect=AssertionError('cache miss')):
+            self.assertEqual([r.model for r in self.scan()], ['new-model'])
+
+    def test_direct_count_model_and_response_revision(self):
+        direct = count(1, usage(), usage())
+        direct['payload']['info']['model'] = 'counter-model'
+        explicit = response(2, 'revision')
+        explicit['payload']['model'] = 'response-model'
+        revised = response(3, 'revision', usage(200))
+        rows = codex._parse([META, direct, explicit, revised], '')
+        self.assertEqual([(c.model, c.input) for c in rows],
+                         [('response-model', 166)])
+        self.assertEqual(codex._parse([META, direct], '')[0].model, 'counter-model')
+
+    def test_forks_sharing_parent_session_need_two_matches_per_child_thread(self):
+        first, second, _ = self.checkpoints()
+        parent = self.root/'rollout-parent.jsonl'
+        parent.write_bytes(encode(META, CTX, count(1, *first), count(2, *second)))
+
+        def fork(thread, start, *pairs):
+            # These forks keep the parent's session_id, but have distinct thread IDs.
+            rows = [event('session_meta', start, id=thread, session_id='example-session',
+                          forked_from_id='example-session', parent_thread_id='example-session')]
+            for i, pair in enumerate(pairs, 1):
+                rows.append(event('event_msg', start+i, type='task_started', turn_id=f'{thread}-{i}'))
+                rows.append(count(start+i, *pair))
+            path = self.root/f'rollout-{thread}.jsonl'
+            path.write_bytes(encode(*rows))
+            return path
+
+        a, b = fork('child-a', 10, first), fork('child-b', 20, second)
+        with patch.object(codex, '_files', return_value=[a, parent, b]):
+            self.assertEqual(sorted(r.ts-EPOCH for r in self.scan()), [1, 2, 11, 21])
+        c = fork('child-c', 30, first, second)
+        with patch.object(codex, '_files', return_value=[c, b, a, parent]):
+            rows = self.scan()
+            self.assertCountEqual([(r.ts-EPOCH, r.model) for r in rows],
+                                  [(1, 'gpt-example'), (2, 'gpt-example'), (11, ''), (21, '')])
+            with patch.object(codex, '_load', side_effect=AssertionError('cache miss')):
+                self.assertEqual(self.scan(), rows)
+            for raw_id in ('child-a', 'child-b', 'example-session'):
+                self.assertNotIn(raw_id, repr(rows))
+
+    def test_fork_needs_related_earlier_parent_and_two_matching_checkpoints(self):
+        linked = dict(forked_from_id='example-session')
+        first, (total, last), _ = self.checkpoints()
+        cases = [
+            ('no parent', linked, None, None),
+            ('unrelated', {}, 1, None),
+            ('conflicting relationship', dict(linked, parent_thread_id='different'), 1, None),
+            ('later parent', linked, 20, None),
+            ('single coincidence', linked, 1, [first]),
+            ('different total', linked, 1, [first, (dict(total, input_tokens=231), last)]),
+            ('different last', linked, 1, [first, (total, dict(last, output_tokens=13))]),
+        ]
+        for name, relation, parent_at, copied in cases:
+            with self.subTest(case=name):
+                parent, child = self.fork_files(relation, parent_at or 1, copied)
+                paths = [child, parent] if parent_at else [child]
+                with patch.object(codex, '_files', return_value=paths):
+                    rows = self.scan()
+                expected = [(11, ''), (15, 'child-model')]
+                if copied is None or len(copied) > 1:
+                    expected.append((12, ''))
+                if parent_at:
+                    expected.extend((parent_at+i, 'gpt-example') for i in range(3))
+                self.assertCountEqual([(r.ts-EPOCH, r.model) for r in rows], expected)
+
+    def test_compaction_uses_only_unambiguous_matching_late_context(self):
+        context = event('turn_context', 2, turn_id='first', model='gpt-example')
+        other = event('turn_context', 3, turn_id='other', model='different')
+        conflicting = event('turn_context', 3, turn_id='first', model='different')
+        for name, fields, contexts, expected in [
+                ('same turn', {'turn_id':'first'}, [context, other], 'gpt-example'),
+                ('different turn', {'turn_id':'first'}, [other], ''),
+                ('no turn id', {}, [context], ''),
+                ('conflict', {'turn_id':'first'}, [context, conflicting], ''),
+                ('explicit model', {'turn_id':'first', 'model':'own'}, [context], 'own')]:
+            with self.subTest(case=name):
+                snapshot = dict(response(1, 'compaction')['payload'], **fields)
+                compacted = event('compacted', 1, compaction_response_id='compaction',
+                                  latest_token_usage_record=snapshot)
+                row, = codex._parse([META, compacted, *contexts], '')
+                self.assertEqual((row.ts, row.model, row.request, row[3:7]),
+                                 (EPOCH+1, expected, 'compaction', (66, 10, 30, 4)))
+
     def test_compaction_identity_and_explicit_revision(self):
         snapshot = response(1, 'compaction')['payload']
         events = [META, CTX,

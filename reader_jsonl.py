@@ -107,11 +107,17 @@ def claude(path, warn):
             continue
         mid = str(m.get('id') or '')
         request = str(row.get('requestId') or '')
+        model = m.get('model') or ''
+        # Preserve the failed attempt without attributing a local error
+        # placeholder to a provider model.
+        if (failed and model == '<synthetic>' and not request and not any(counts)
+                and row.get('error') == 'authentication_failed'):
+            model = '认证失败 未调用模型'
         if mid and request:
             by_message.setdefault(mid,set()).add(request)
         key = mid or str(row.get('uuid') or request or len(replies))
         k = (key,request)
-        replies[k] = Call(at, 'claude', m.get('model') or '', *counts,
+        replies[k] = Call(at, 'claude', model, *counts,
                           session=str(row.get('sessionId') or path.stem),
                           effort=row.get('perTurnEffort') or '', status='失败' if failed else '正常',
                           request=key+'|'+request)
@@ -141,7 +147,7 @@ def read(agent, home, profile, begin, end, warn, cached):
             if identity in visited:
                 continue
             visited.add(identity)
-            for call in cached(agent, path, lambda: loader(path,warn)):
+            for call in cached(agent, path, lambda: loader(path,warn), key='v2' if agent == 'claude' else ''):
                 if call.request:
                     if call.request in seen:
                         continue

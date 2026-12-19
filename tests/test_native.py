@@ -109,6 +109,21 @@ class Native(unittest.TestCase):
         self.assertEqual(sorted(c[3]),[4,7])
         self.assertEqual(c[9],[UNKNOWN]*2)
 
+    def test_claude_local_auth_error_retains_failure_and_zero_usage(self):
+        def failure(mid, model, tokens=0, **extras):
+            return dict(type='assistant', timestamp=self.at.isoformat(), isApiErrorMessage=True,
+                        error='authentication_failed', message=dict(id=mid, model=model,
+                        usage=dict(input_tokens=tokens, output_tokens=0)), **extras)
+        self.write('.claude/projects/test/auth.jsonl',
+                   failure('local','<synthetic>'), failure('known','claude-opus-4-7'),
+                   failure('billable','<synthetic>',5), failure('sent','<synthetic>',requestId='sent'))
+        h,c=self.run_scan('claude')
+        self.assertEqual(h['n'],4)
+        self.assertEqual(sum(c[2]),5)
+        self.assertCountEqual([h['dims'][i][1] for i in c[1]],
+                              ['认证失败 未调用模型','Claude Opus 4.7','未知模型','未知模型'])
+        self.assertTrue(all(d[3]=='失败' for d in h['dims']))
+
     def test_no_implicit_cli_reader_and_no_subprocess_for_pi(self):
         proc=subprocess.run([sys.executable,'-I','-B',str(SCRIPT)],env=self.env,capture_output=True)
         self.assertNotEqual(proc.returncode,0)
