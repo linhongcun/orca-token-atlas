@@ -1,6 +1,6 @@
 import {gzip, gzipSync, gunzipSync} from 'node:zlib';
 import {promisify} from 'node:util';
-import {botLabels,validDimensions} from './editor/bridge.js';
+import {botLabels,dailyCount,validDimensions,validRow} from './editor/bridge.js';
 import {PRICE_UNIT,isSweQuote,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
 import {speedStats,addSpeed,speedText,speedHint} from './editor/speed.js';
 
@@ -13,7 +13,7 @@ export function unpack(binary){
   const bytes=gunzipSync(binary,{maxOutputLength:limit}), end=bytes.indexOf(10);
   if(end<1||end>32*1024*1024)throw Error('header');
   const header=JSON.parse(bytes.subarray(0,end).toString());
-  const {schema,n,begin,at,dims,sources,agents}=header;
+  const {schema,n,begin,at,sources,agents}=header;
   const offset=(end+4)&~3;
   if(schema!==2||!Number.isInteger(n)||n<0||offset+40*n!==bytes.length||
      !Number.isInteger(at)||!Number.isInteger(begin)||midnight(begin)!==begin||
@@ -23,8 +23,8 @@ export function unpack(binary){
      ![...agents,...sources].every(x=>typeof x==='string'&&x.length<=512)||
      !validDimensions(header))throw Error('format');
   const columns=Array.from({length:10},(_,i)=>new Uint32Array(bytes.buffer,bytes.byteOffset+offset+n*4*i,n));
-  const [t,d]=columns;
-  for(let i=0;i<n;i++)if(t[i]<begin||t[i]>at||d[i]>=dims.length||(i&&t[i]>t[i-1]))throw Error('rows');
+  const [t]=columns;
+  for(let i=0;i<n;i++)if(!validRow(header,columns,i)||(i&&t[i]>t[i-1]))throw Error('rows');
   return {header,columns};
 }
 
@@ -54,16 +54,17 @@ export function ratesFrom(value){
   return new Map(Array.isArray(value)?value.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&e[0].length<=512&&validRate(e[1])):[]);
 }
 function group(name){
-  return {name,n:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0,speed:speedStats()};
+  return {name,n:0,daily:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0,speed:speedStats()};
 }
-function add(g,input,output,cache,price,origin,list,first,duration,status){
-  g.n++;g.tokens+=input+output;g.input+=input;g.cache+=cache;
-  addSpeed(g.speed,output,first,duration,status);
+function add(g,input,output,cache,price,origin,list,first,duration,status,daily){
+  const count=daily||1;
+  g.n+=count;g.daily+=daily;g.tokens+=input+output;g.input+=input;g.cache+=cache;
+  if(!daily)addSpeed(g.speed,output,first,duration,status);
   if(price===NO_PRICE)return;
-  g.priced++;g.usd+=price;
-  if(origin===1)g.manual++;
-  if(origin>=8)g.standard++;
-  if(isSweQuote(origin)){g.swe++;g.sweList+=list;g.sweUsd+=price}
+  g.priced+=count;g.usd+=price;
+  if(origin===1)g.manual+=count;
+  if(origin>=8)g.standard+=count;
+  if(isSweQuote(origin)){g.swe+=count;g.sweList+=list;g.sweUsd+=price}
 }
 const ranked=m=>[...m.values()].sort((a,b)=>b.tokens-a.tokens||b.n-a.n);
 function named(groups,key){
@@ -87,11 +88,12 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
       if(T[i]>=stop)continue;
       const d=D[i],[src,model,,status]=h.dims[d],input=I[i]+C[i]+W[i],tokens=input+O[i];
       const origin=origins[i],usd=values[i],list=origin>=2?sweListCost(I[i],O[i],C[i]):0;
-      add(total,input,O[i],C[i],usd,origin,list,F[i],L[i],status);
-      add(named(byModel,model),input,O[i],C[i],usd,origin,list,F[i],L[i],status);
-      add(named(bySource,h.sources[src]),input,O[i],C[i],usd,origin,list,F[i],L[i],status);
-      add(botGroups[d],input,O[i],C[i],usd,origin,list,F[i],L[i],status);
-      hours[Math.floor((T[i]-start)/3600)%24]+=tokens;
+      const daily=dailyCount(h.dims[d]);
+      add(total,input,O[i],C[i],usd,origin,list,F[i],L[i],status,daily);
+      add(named(byModel,model),input,O[i],C[i],usd,origin,list,F[i],L[i],status,daily);
+      add(named(bySource,h.sources[src]),input,O[i],C[i],usd,origin,list,F[i],L[i],status,daily);
+      add(botGroups[d],input,O[i],C[i],usd,origin,list,F[i],L[i],status,daily);
+      if(!daily)hours[Math.floor((T[i]-start)/3600)%24]+=tokens;
       days[Math.floor((T[i]-start)/DAY)]+=tokens;
     }
     if(unassigned.n)byBot.set('',unassigned);

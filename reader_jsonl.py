@@ -89,6 +89,11 @@ def pi(path, warn):
                    m.get('thinkingLevel') or '', state, price, request=key)
 
 
+def claude_model(value):
+    # Claude Code's context-window marker is not part of the model ID.
+    return re.sub(r'\[1m\]$', '', value, flags=re.I) if isinstance(value, str) else ''
+
+
 def claude(path, warn):
     # A streaming response is often repeated in several content blocks.
     # A request can also be replayed in a forked transcript.
@@ -107,7 +112,7 @@ def claude(path, warn):
             continue
         mid = str(m.get('id') or '')
         request = str(row.get('requestId') or '')
-        model = m.get('model') or ''
+        model = claude_model(m.get('model'))
         # Preserve the failed attempt without attributing a local error
         # placeholder to a provider model.
         if (failed and model == '<synthetic>' and not request and not any(counts)
@@ -147,7 +152,7 @@ def read(agent, home, profile, begin, end, warn, cached):
             if identity in visited:
                 continue
             visited.add(identity)
-            for call in cached(agent, path, lambda: loader(path,warn), key='v2' if agent == 'claude' else ''):
+            for call in cached(agent, path, lambda: loader(path,warn), key='v3' if agent == 'claude' else ''):
                 if call.request:
                     if call.request in seen:
                         continue

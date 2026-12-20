@@ -102,6 +102,7 @@ function status(s,now) {
   else if(s.error) notices.push(s.error);
   if(!missing && s.at && !s.uncovered && start<s.begin) notices.push('当前快照从 '+date(s.begin)+' 开始，仅显示已采集的部分。');
   if(!missing && s.at && !s.uncovered && dayStart(s.at)+86400<end) notices.push('所选日期尚未全部采集。');
+  if(!missing&&s.total?.daily)notices.push('含 CC Switch 日汇总 '+format.format(s.total.daily)+' 次，不含具体时刻、会话、Bot 或速度。');
   for(const warning of s.warnings||[]) if(warning) notices.push(warning);
   const time = !missing && s.at && (dayStart(now)===dayStart(s.at)?'':date(s.at)+' ')+hm(s.at);
   const progress = s.scanDays===365?'核对近一年':s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'刷新中';
@@ -190,7 +191,7 @@ function point(i,defaultPoint=false) {
   $('point').title=full;
 }
 function trend(s,now) {
-  const hourly=periods[range]===1;
+  const hourly=periods[range]===1&&!s.total.daily;
   const [start,end]=boundaries(now);
   const months=range==='365d'?monthBuckets(start,s.days):null;
   const values=months?months.map(m=>m.total):hourly?s.hours:s.days;
@@ -214,7 +215,7 @@ function trend(s,now) {
     bar.style.height=v?'max(3px,'+v/max*100+'%)':'2px';
     return bar;
   }));
-  const ticks=hourly?[0,6,12,18,23]:values.length===7?[0,2,4,6]:[0,10,20,values.length-1];
+  const ticks=values.length===1?[0]:hourly?[0,6,12,18,23]:values.length===7?[0,2,4,6]:[0,10,20,values.length-1];
   $('axis').replaceChildren(...(months?months.map(m=>el('span','',m.key.slice(5))):
     ticks.map(i=>el('span','',hourly?intervalLabel(i).slice(0,2):intervalLabel(i)))));
   point(peak,true);

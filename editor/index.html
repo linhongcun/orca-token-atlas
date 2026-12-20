@@ -436,6 +436,11 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 .rateFoot{display:flex;gap:10px;justify-content:space-between;margin-top:17px}
 .cell.noPrice{background:repeating-linear-gradient(135deg,var(--line) 0 2px,var(--soft) 2px 4px)}
 .annual .hd,.calendarFoot{flex-wrap:wrap;gap:6px 14px}
+.dailyBars{max-height:270px;overflow:auto;margin-top:14px}
+.dailyBars .account{grid-template-columns:auto 1fr auto;font-variant-numeric:tabular-nums;gap:15px;min-height:38px;padding:7px 4px}
+.dailyBars .account:disabled{opacity:.55}
+.dailyBars .track{background:var(--purple-bg);border-radius:4px;height:7px;overflow:hidden}
+.dailyBars .track i{display:block;background:var(--violet);border-radius:4px;height:100%}
 .calendarGrid{display:grid;gap:16px;align-content:center;flex:1;margin:20px 0 16px}
 .calendarStrip{display:grid;grid-template-columns:30px repeat(var(--weeks),minmax(0,1fr));grid-template-rows:20px repeat(7,clamp(12px,1.15vw,17px));gap:3px;font-size:11px;line-height:1;color:var(--muted)}
 .calendarStrip .weekday{grid-column:1;align-self:center}

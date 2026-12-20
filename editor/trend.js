@@ -9,9 +9,13 @@ export function modelsInBin(models,values){
 
 // Boundaries are Unix seconds, clipped to [start,end) at Beijing midnight.
 // Days are indexed once so the row loop never constructs Date objects.
-export function trendTimeline(start,end,at){
+export function trendTimeline(start,end,at,hasDaily=false){
   const days=(end-start)/day;
   const ranges=[];
+  if(days<=30&&hasDaily){
+    for(let t=start;t<end;t+=day)ranges.push({start:t,end:t+day});
+    return {ranges,secs:day,byDay:null,period:'day'};
+  }
   if(days<=30){
     const today=days===1&&at>=start&&at<end, hours=(at-start)/hour;
     const secs=today&&hours<16?(hours<4?hour/6:hours<8?hour/4:hour/2):

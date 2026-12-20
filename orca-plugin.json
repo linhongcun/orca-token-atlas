@@ -3,8 +3,8 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.5.0",
-  "description": "按 Orca Bot、模型和来源对比 Token 用量、输出速度（Token/s）和预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。",
+  "version": "2.6.0",
+  "description": "按 Orca Bot、模型和来源对比 Token 用量、输出速度（Token/s）和预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。可选用 CC Switch 日汇总补录 Claude Code 历史。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
   "homepage": "https://github.com/linhongcun/orca-token-atlas#readme",
@@ -34,9 +34,9 @@
       "caption": "根据厂商图标识别模型，对比各型号的用量、速度和费用。"
     },
     {
-      "path": "docs/screenshots/detail-dark.png",
-      "alt": "研发助手的一次 SWE-2.1 请求，列出新输入、缓存读取、输出、预估费用和耗时",
-      "caption": "打开单次请求，核对 Bot 归属、计价方式、首字耗时和输出速度。"
+      "path": "docs/screenshots/ccswitch-light.png",
+      "alt": "历史补录示例，按天显示 Claude Code 早期的模型用量",
+      "caption": "可选读取 CC Switch 会话日汇总，点「查看日汇总」即可核对补录的日期和模型。"
     },
     {
       "path": "docs/screenshots/year-light.png",

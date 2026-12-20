@@ -1,7 +1,7 @@
 // Schema 2: T, D, input, output, read, write, first, duration, S, cost.
 // D indexes a per-snapshot dimension table. S=0 is anonymous; other sessions
 // have a 96-bit HMAC of [source, session] supplied by the local collector.
-import { validDimensions } from './editor/bridge.js'
+import { validDimensions, validRow } from './editor/bridge.js'
 
 const day = 86400
 const uint = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff
@@ -35,7 +35,7 @@ function indexSlice({header:h, columns:c}, start, sources, sessionOwners) {
   let skip = 0, previous = h.at
   for (let i = 0; i < h.n; i++) {
     const t = c[0][i], dim = c[1][i], sid = c[8][i]
-    requireValid(t <= previous && t >= h.begin && dim < h.dims.length && sid < keys.length)
+    requireValid(t <= previous && validRow(h,c,i) && sid < keys.length)
     previous = t
     const src = sourceMap[h.dims[dim][0]]
     if (sid && owner[sid] !== src) {

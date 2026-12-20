@@ -40,8 +40,9 @@ export function quoteRows(header,columns,rates,mode='list'){
   const values=new Float64Array(header.n),origins=new Uint8Array(header.n);
   mode=sweModeOrDefault(mode);
   const prices=header.dims.map(([src,name,effort,status,route])=>({
+    daily:status==='日汇总',
     peak:name==='deepseek-flash'||name==='deepseek-v4-flash',
-    list:header.native&&route==='本地会话'?standardRates.get(name):undefined,
+    list:status==='日汇总'||(header.native&&route==='本地会话')?standardRates.get(name):undefined,
     custom:rates.get(name)?.map(x=>BigInt(x)),
     local:name==='SWE-2.1' && route==='本地会话' &&
       /^(Devin|Devin Local)$/i.test(header.agents?.[src]||'') &&
@@ -50,18 +51,22 @@ export function quoteRows(header,columns,rates,mode='list'){
   for(let i=0;i<header.n;i++){
     if(raw[i]!==UNQUOTED){values[i]=raw[i]*100;continue}
     values[i]=NO_PRICE;
-    const {custom,local,list:card,peak}=prices[dim[i]];
+    const {custom,local,list:card,peak,daily}=prices[dim[i]];
     if(custom){
       // Preserve the existing six-decimal manual rate contract, including free overrides.
       const value=(BigInt(input[i])*custom[0]+BigInt(output[i])*custom[1]+
         BigInt(read[i])*custom[2]+BigInt(write[i])*custom[3]+500000n)/1000000n;
-      if(value<BigInt(UNQUOTED)){values[i]=Number(value)*100;origins[i]=1}
+      // Daily totals can exceed the single-request microdollar ceiling.
+      if(daily?value*100n<=BigInt(Number.MAX_SAFE_INTEGER):value<BigInt(UNQUOTED)){
+        values[i]=Number(value)*100;origins[i]=1
+      }
       continue;
     }
     if(card){
       const [a,b,c,d,limit]=card;
       if(write[i]&&d==null)continue;
-      const long=limit&&input[i]+read[i]+write[i]>limit;
+      // The daily token sum provides no individual context lengths.
+      const long=!daily&&limit&&input[i]+read[i]+write[i]>limit;
       const prompt=input[i]*a+read[i]*c+write[i]*d;
       values[i]=Math.round((prompt*(long?2:1)+output[i]*b*(long?1.5:1))*100);
       origins[i]=long?9:peak?10:8;

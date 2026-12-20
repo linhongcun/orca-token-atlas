@@ -4,7 +4,8 @@ export const readers = [
   {id:'codex',name:'Codex',detail:'本地、归档和 Orca 托管会话'},
   {id:'agy',name:'Antigravity CLI',detail:'本地与 Orca 的 CLI 会话'},
   {id:'claude',name:'Claude Code',detail:'本地与 Orca 的项目会话'},
-  {id:'pi',name:'Pi',detail:'本地 Agent 会话'}
+  {id:'pi',name:'Pi',detail:'本地 Agent 会话'},
+  {id:'ccswitch',name:'CC Switch 历史补录',detail:'只读 Claude Code 历史日汇总。已读到同日同模型的会话用量时跳过。'}
 ];
 export function selectedReaders(value){
   if(!Array.isArray(value))return [];

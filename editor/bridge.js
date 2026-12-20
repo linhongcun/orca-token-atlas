@@ -20,9 +20,14 @@ export async function decode(text) {
   return decodeBase64(block(text));
 }
 
+// Daily rollups carry request and success counts on the dimension. The
+// snapshot's n remains the number of stored rows, including one per rollup.
+export function dailyCount(d) {
+  return d.length===8 ? d[6] : 0;
+}
+
 // Shared by the collector bridge and the editor, including imported snapshots.
-// Dimensions without a Bot link keep the original five fields.
-export function validDimensions({dims,sources,bots}) {
+export function validDimensions({dims,sources,agents,bots,schema}) {
   const ids=new Set();
   const label=s=>typeof s==='string' && s.length<=512;
   if(bots!==undefined) {
@@ -35,9 +40,24 @@ export function validDimensions({dims,sources,bots}) {
       ids.add(id);
     }
   }
-  return Array.isArray(dims) && dims.length<=50000 && dims.every(d=>Array.isArray(d) &&
-    (d.length===5 || (d.length===6 && ids.has(d[5]))) && Number.isInteger(d[0]) &&
-    d[0]>=0 && d[0]<sources.length && d.slice(1).every(label) && ['正常','失败','取消'].includes(d[3]));
+  return Array.isArray(dims) && dims.length<=50000 && dims.every(d=>{
+    if(!Array.isArray(d)||!Number.isInteger(d[0])||d[0]<0||d[0]>=sources.length)return false;
+    if(d.length===8)return schema===2 && sources[d[0]]==='Claude Code' && agents?.[d[0]]==='Claude Code' &&
+      label(d[1]) && d[1].trim()!=='' && d[2]==='' && d[3]==='日汇总' && d[4]==='CC Switch' && d[5]==='' &&
+      Number.isInteger(d[6]) && d[6]>0 && d[6]<=0xffffffff &&
+      Number.isInteger(d[7]) && d[7]>=0 && d[7]<=d[6];
+    return (d.length===5 || (d.length===6 && ids.has(d[5]))) &&
+      d.slice(1).every(label) && ['正常','失败','取消'].includes(d[3]);
+  });
+}
+
+// The midnight marker denotes a past Beijing date. A daily total cannot
+// provide timing, session identity or a service quote for one request.
+export function validRow(h,c,i) {
+  const t=c[0][i], d=h.dims[c[1][i]];
+  if(t<h.begin || t>h.at || !d)return false;
+  return !dailyCount(d) || ((t+28800)%86400===0 && t+86400<=h.at &&
+    !c[6][i] && !c[7][i] && !c[8][i] && c[9][i]===0xffffffff);
 }
 
 // Keep the directory order for menus, but number namesakes by stable id. A
@@ -112,7 +132,7 @@ export async function decodeBase64(value) {
   const bin = new Uint8Array(buffer), nl = bin.indexOf(10);
   if (nl < 1 || nl > 32 * 1024 * 1024) throw Error('header');
   const header = JSON.parse(new TextDecoder().decode(bin.subarray(0,nl)));
-  const {schema,n,begin,at,sources,agents,dims,orca:count,warnings} = header;
+  const {schema,n,begin,at,sources,agents,orca:count,warnings} = header;
   const start = (nl+4)&~3, width = schema === 2 ? 10 : 9;
   const label = s => typeof s === 'string' && s.length <= 512;
   const labels = arr => Array.isArray(arr) && arr.every(label);
@@ -125,10 +145,7 @@ export async function decodeBase64(value) {
       (warnings!==undefined && !labels(warnings)) ||
       !validDimensions(header)) throw Error('format');
   const columns = Array.from({length:width}, (_,i)=>new Uint32Array(buffer,start+n*4*i,n));
-  for (let i=0; i<n; i++) {
-    const t=columns[0][i];
-    if (t<begin || t>at || columns[1][i]>=dims.length) throw Error('row');
-  }
+  for (let i=0; i<n; i++) if (!validRow(header,columns,i)) throw Error('row');
   if (schema===1) columns.push(new Uint32Array(n).fill(0xffffffff));
   return {header,columns};
 }

@@ -15,7 +15,7 @@ from native_cache import index
 import orca_bots
 
 AGENTS = {'devin': 'Devin', 'codex': 'Codex', 'agy': 'Antigravity CLI', 'claude': 'Claude Code', 'pi': 'Pi'}
-READERS = tuple(AGENTS)
+READERS = (*AGENTS, 'ccswitch')
 HOME = Path.home()
 PROFILE = Path(os.environ.get('ORCA_USER_DATA_PATH') or HOME / 'Library/Application Support/orca')
 ZONE = timezone(timedelta(hours=8))
@@ -164,7 +164,7 @@ def encode(head, columns):
 
 def native_calls(selected, dbs, begin, at, cached):
     import reader_jsonl
-    for agent in READERS:
+    for agent in AGENTS:
         if agent not in selected:
             continue
         try:
@@ -189,7 +189,7 @@ def native_calls(selected, dbs, begin, at, cached):
 def scan(days=30, *, native=None, force=False):
     if days not in WINDOWS:
         raise ScanError('不支持的采集参数。')
-    if not native or any(agent not in AGENTS for agent in native):
+    if not native or any(agent not in READERS for agent in native):
         raise ScanError('请选择要读取的本地来源。')
     salt = os.environ.get('ATLAS_SESSION_SALT')
     if salt is not None and not re.fullmatch('[a-fA-F0-9]{64}', salt):
@@ -208,7 +208,10 @@ def scan(days=30, *, native=None, force=False):
         if message not in warnings:
             warnings.append(message)
 
-    def add(row, bot):
+    supplement = 'ccswitch' in native and days > 1
+    covered = set()
+
+    def add(row, bot, daily=None):
         tool = AGENTS[row.agent]
         src = row.source or tool
         metrics = row[3:9]
@@ -220,9 +223,17 @@ def scan(days=30, *, native=None, force=False):
             source_ids[src] = len(sources)
             sources.append(src)
             agents.append(tool)
-        slot = (source_ids[src], readable_model(safe(row.model)), safe(row.effort), row.status, '本地会话')
-        if bot:
-            slot += (bot,)
+        if daily:
+            # The timestamp is a calendar key. No individual event, session,
+            # Bot, speed, or per-request price can be inferred from this row.
+            slot = (source_ids[src], row.model, '', '日汇总', 'CC Switch', '', *daily)
+        else:
+            model = readable_model(safe(row.model))
+            if supplement and row.agent == 'claude' and any(metrics[:4]):
+                covered.add((row.ts - (row.ts + 28800) % 86400, model))
+            slot = (source_ids[src], model, safe(row.effort), row.status, '本地会话')
+            if bot:
+                slot += (bot,)
         if slot not in spec:
             if len(dims) >= 50000:
                 raise ScanError(TOO_LARGE)
@@ -244,12 +255,19 @@ def scan(days=30, *, native=None, force=False):
     managed = {label for _,label in dbs}
     with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
         midnight = at - (at + 28800) % 86400
-        bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
-        if bots:
-            scan_state['bots'] = bots
+        bot_links, bot_version = {}, ''
+        if any(agent in AGENTS for agent in native):
+            bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
+            if bots:
+                scan_state['bots'] = bots
         for r in native_calls(native, dbs, begin, at, cached):
             if begin <= r.ts <= at:
                 add(r, bot_links.get((r.agent, r.session)))
+        if supplement:
+            import reader_ccswitch
+            for row, daily in reader_ccswitch.read(HOME.resolve(), begin, midnight, ZONE, covered,
+                                                   lambda raw: readable_model(safe(raw)), warn):
+                add(row, None, daily)
         if cached.incomplete:
             scan_state['incomplete'] = True
     # Managed sources must form the prefix expected by mergeToday.

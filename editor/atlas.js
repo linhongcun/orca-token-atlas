@@ -1,5 +1,5 @@
 
-import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
+import {decode,decodeBase64,watch,restoreHistory,dailyCount} from './bridge.js';
 import {providerName,providerMark} from './providers.js';
 import {appearanceController} from './appearance.js';
 import {botIndex} from './bots.js';
@@ -48,7 +48,7 @@ const NAV=[['dash','用量概览'],['layers','来源分析'],['rows','请求明�
 const BOT_VIEW=4;
 const labels={model:'模型',agent:'Agent',source:'来源',route:'记录方式',bot:'Bot'};
 const fresh=()=>({view:0,preset:0,from:null,to:null,source:'all',model:'all',route:'all',bot:'all',metric:0,mode:0,sort:'time',dir:-1,page:0,status:'all',bucket:null,split:0,picks:{model:[],source:[],bot:[]},agSort:null,agDir:-1});
-let H,N,T,D,I,O,C,W,F,L,S,models,modelColors,modelIDs,st=fresh(),R,tm,imported=false;
+let H,N,T,D,I,O,C,W,F,L,S,requestTotal,dailyRows,models,modelColors,modelIDs,st=fresh(),R,tm,imported=false;
 let agents,routes,agentIdx,sets,palette,sourceSets,bots;
 const tok=i=>I[i]+O[i]+C[i]+W[i],dim=i=>H.dims[D[i]], dayNum=t=>Math.floor((t-H.begin)/day),asTime=d=>H.begin+d*day;
 const modelName=s=>s==='all'?'全部模型':s==='multi'?st.picks.model.length+' 个模型':models[+s],sourceName=s=>s==='all'?'全部来源':sourceSets.get(s)?.name||H.sources[+s];
@@ -147,15 +147,16 @@ function editPrice(i){
  const name=models[i],rates=rateMap.get(name),card=H.native&&standardRates.get(name);
  const hint=card?'<p>内置标准价（新输入 / 输出 / 缓存读取 / 缓存写入）<br>'+card.slice(0,4).map(n=>n==null?'—':'$'+n).join(' / ')+(card[4]?'。超过 272K 输入时，新输入和缓存费率加倍，输出费率为 1.5 倍。':'')+'</p>':'';
  const inputs=['新输入','输出','缓存读取','缓存写入'].map((key,j)=>'<label>'+key+'<input type="number" name="r'+j+'" min="0" max="1000000" step="0.000001" inputmode="decimal" required placeholder="美元 / 百万 Token" value="'+(rates?rates[j]/rateScale:'')+'"></label>').join('');
- dialogue('自定义单价','<div class="infobox"><b>'+modelLabel(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每次费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
+ dialogue('自定义单价','<div class="infobox"><b>'+modelLabel(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每条记录的费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
 }
 document.addEventListener('submit',ev=>{
  const form=ev.target;if(form.id!=='rates')return;
  ev.preventDefault();
  const i=+form.dataset.index,rate=Array.from(form.querySelectorAll('input'),e=>Math.round(e.valueAsNumber*rateScale));
  if(!rate.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e12))return;
- for(let r=0;r<N;r++)if(baseP[r]===UNQUOTED&&dim(r)[1]===models[i]&&Math.round((I[r]*rate[0]+O[r]*rate[1]+C[r]*rate[2]+W[r]*rate[3])/rateScale)>=UNQUOTED){
-   $('.rateError').textContent='单次费用超出可记录范围，请检查每百万 Token 的美元单价。';return
+ for(let r=0;r<N;r++)if(baseP[r]===UNQUOTED&&dim(r)[1]===models[i]&&
+    Math.round((I[r]*rate[0]+O[r]*rate[1]+C[r]*rate[2]+W[r]*rate[3])/rateScale)>=(dailyCount(dim(r))?Number.MAX_SAFE_INTEGER/100:UNQUOTED)){
+   $('.rateError').textContent='费用超出可记录范围，请检查每百万 Token 的美元单价。';return
  }
  savePrices(models[i],rate)
 });
@@ -169,9 +170,11 @@ function prepare(){
  routes=Array.from(new Set(H.dims.map(d=>d[4])));
  bots=botIndex(H);
  const botTotals=bots.names.map(()=>0);
+ requestTotal=N;dailyRows=[];
  const pool=new Map(),sums=H.sources.map(()=>0),agentTotals=agents.map(()=>0);
  for(let i=0;i<N;i++){
-  const [s,m]=dim(i),n=tok(i);
+  const d=dim(i),[s,m]=d,n=tok(i),count=dailyCount(d);
+  if(count){requestTotal+=count-1;dailyRows.push(i)}
   if(bots.enabled)botTotals[bots.byDim[D[i]]]+=n;
   pool.set(m,(pool.get(m)||0)+n);sums[s]+=n;agentTotals[agentIdx[s]]+=n;
  }
@@ -281,7 +284,7 @@ function restrictAgent(i){
 let live=false, dataScope='', snapshotId='',rateRevision='',generation=0, syncPending=false, syncing=false, savingRate=false;
 let hostState={busy:false, interval:5, error:''};
 const ask=(name,input={})=>orca.plugin.request(name,input);
-const sourceTitle=()=>hostState.access?'本地直读 · '+hostState.access.selected.length+' 个工具':'本地直读';
+const sourceTitle=()=>hostState.access?'本地直读 · '+hostState.access.selected.length+' 个来源':'本地直读';
 const syncLabel=()=>hostState.interval?'每 '+hostState.interval+' 分钟更新':'仅手动更新';
 const historyOnly=()=>!!R&&Math.min(R.end,st.bucket?.[1]??Infinity)<=asTime(rangeAnchor());
 const needsYear=()=>live&&(st.preset===4?(!H||dayNum(H.at)<364||dayNum(H.at)!==rangeAnchor()):st.preset===null&&st.from<0);
@@ -376,6 +379,7 @@ function problem(){
 }
 function restoreSelection(before){
  if(!before)return;
+ if(st.status==='日汇总'&&!dailyRows.length)st.status='all';
  const restored=bots.restore(before.bots,st.bot,st.picks.bot);
  st.bot=restored.key;st.picks.bot=restored.picks;
  if(!bots.enabled&&st.view===BOT_VIEW)st.view=0;
@@ -503,51 +507,57 @@ function paintTheme(mode,scheme){
  root.dataset.theme=scheme;
  ribbons();
 }
-function sum(){return {speed:speedStats(),usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
+function sum(){return {speed:speedStats(),daily:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,n:0,t:0,i:0,c:0,w:0,o:0,f:0,fc:0,l:0,lc:0,last:0,fail:0,can:0}}
 function add(g,r,total){
- addSpeed(g.speed,O[r],F[r],L[r],dim(r)[3]);
+ const d=dim(r),summary=dailyCount(d),count=summary||1;
+ if(summary){g.daily+=count;g.fail+=count-d[7]}
+ else addSpeed(g.speed,O[r],F[r],L[r],d[3]);
  if(P[r]!==NA){
-  g.priced++;g.usd+=P[r];
-  if(origins[r]===1)g.manual++;
-  if(origins[r]>=8)g.standard++;
-  if(isSweQuote(origins[r])){g.swe++;g.sweList+=sweListCost(I[r],O[r],C[r]);g.sweUsd+=P[r]}
+  g.priced+=count;g.usd+=P[r];
+  if(origins[r]===1)g.manual+=count;
+  if(origins[r]>=8)g.standard+=count;
+  if(isSweQuote(origins[r])){g.swe+=count;g.sweList+=sweListCost(I[r],O[r],C[r]);g.sweUsd+=P[r]}
  }
- g.n++;g.t+=total;g.i+=I[r];g.o+=O[r];g.c+=C[r];g.w+=W[r];if(F[r]){g.f+=F[r];g.fc++}if(L[r]){g.l+=L[r];g.lc++}if(!g.last)g.last=T[r];
- if(dim(r)[3]==='失败')g.fail++;else if(dim(r)[3]==='取消')g.can++
+ g.n+=count;g.t+=total;g.i+=I[r];g.o+=O[r];g.c+=C[r];g.w+=W[r];if(F[r]){g.f+=F[r];g.fc++}if(L[r]){g.l+=L[r];g.lc++}if(!g.last)g.last=T[r];
+ if(d[3]==='失败')g.fail++;else if(d[3]==='取消')g.can++
 }
 function sourceOK(s){return st.source==='all'||sourceSets.get(st.source)?.members.has(s)||st.source===String(s)}
 function routeOK(route){return st.route==='all'||routes[+st.route]===route}
 const botOK=d=>bots.matches(bots.byDim[d],st.bot,st.picks.bot);
 function scope(){
  const start=asTime(st.from),end=asTime(st.to+1),days=st.to-st.from+1;
- const {ranges,secs,byDay,period}=trendTimeline(start,end,H.at);
  const kind=st.view===BOT_VIEW?'bot':st.view===1?['source','agent','route'][st.split]:'model';
  const ok=H.dims.map(([s,m,,status,route],d)=>botOK(d)&&sourceOK(s)&&routeOK(route)&&matchModel(m)&&(st.view!==2||st.status==='all'||st.status===status));
+ // A daily rollup has a calendar date only. Never place it inside a partial day.
+ const min=st.bucket?Math.max(start,st.bucket[0]):start,max=st.bucket?Math.min(st.bucket[1],end):end;
+ const hasDaily=dailyRows.some(i=>T[i]>=min&&T[i]+day<=max&&ok[D[i]]);
+ const {ranges,secs,byDay,period}=trendTimeline(start,end,H.at,hasDaily);
  const indexes=H.dims.map(([s,m,,,route],d)=>({source:s,agent:agentIdx[s],route:routes.indexOf(route),model:modelIDs[m],bot:bots.byDim[d]}));
  const a=sum(),by={source:H.sources.map(sum),model:models.map(sum),agent:agents.map(sum),route:routes.map(sum),bot:bots.names.map(sum)};
  const bins=ranges.map(({start,end})=>({start,end,speed:speedStats(),total:0,count:0,missing:0,gaps:Object.create(null),counts:Object.create(null),values:Object.create(null)})),dayList=Array.from({length:days},sum);
- const calendar=period==='month';
+ const calendar=period==='month'||(hasDaily&&days>30);
  const heat=Array.from({length:calendar?0:Math.min(7,days)},()=>Array(24).fill(0));
  const heatMissing=heat.map(row=>row.slice()),heatCount=heat.map(row=>row.slice()),ids=[],sessions=new Set();
- let min=st.bucket?Math.max(start,st.bucket[0]):start,max=st.bucket?Math.min(st.bucket[1],end):end;
  for(let i=0;i<N;i++){
   let ts=T[i];if(ts>=max)continue;if(ts<min)break;if(!ok[D[i]])continue;
+  const summary=dailyCount(dim(i)),count=summary||1;
+  if(summary&&ts+day>max)continue;
   const ix=indexes[D[i]],total=tok(i),off=ts-start,di=Math.floor(off/day);
   add(a,i,total);add(by.source[ix.source],i,total);add(by.model[ix.model],i,total);add(by.agent[ix.agent],i,total);add(by.route[ix.route],i,total);
   if(bots.enabled)add(by.bot[ix.bot],i,total);
   add(dayList[di],i,total);if(S[i])sessions.add(S[i]);ids.push(i);
-  const val=st.metric===0?total:st.metric===1?1:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[byDay?byDay[di]:Math.floor(off/secs)];
-  addSpeed(b.speed,O[i],F[i],L[i],dim(i)[3]);
-  b.count++;b.total+=val;b.values[key]=(b.values[key]||0)+val;
-  if(!calendar){
+  const val=st.metric===0?total:st.metric===1?count:P[i]===NA?0:P[i],key=sets[kind][ix[kind]],b=bins[byDay?byDay[di]:Math.floor(off/secs)];
+  if(!summary)addSpeed(b.speed,O[i],F[i],L[i],dim(i)[3]);
+  b.count+=count;b.total+=val;b.values[key]=(b.values[key]||0)+val;
+  if(!calendar&&!summary){
    const hd=days>7?(Math.floor((start+offset)/day)+di+3)%7:di,hh=Math.floor(off/hr)%24;
    heat[hd][hh]+=val;
    heatCount[hd][hh]++;
    if(costMode()&&P[i]===NA)heatMissing[hd][hh]++;
   }
   if(costMode()){
-    b.counts[key]=(b.counts[key]||0)+1;
-    if(P[i]===NA){b.missing++;b.gaps[key]=(b.gaps[key]||0)+1}
+    b.counts[key]=(b.counts[key]||0)+count;
+    if(P[i]===NA){b.missing+=count;b.gaps[key]=(b.gaps[key]||0)+count}
   }
  }
  const metric=['t','n','usd'][st.metric];
@@ -613,7 +623,7 @@ function speedReport(estimated=!R.a.speed.n&&!!R.a.speed.estimatedN){
  const legend=date(R.start)+(R.days>1?' – '+date(R.end-day):'')+' · '+full(n)+' 次计时';
  const summary='<div class="speedSummary"><div><b>'+esc(speedText(s,estimated))+'</b> Token/s</div><span>'+legend+'<br>'+full(amount)+' 输出 Token / '+full(ms/1000)+' 秒</span></div>';
  const labels=R.bins.map((b,i)=>{
-  const label=R.period==='month'?md(b.start).slice(0,2)+' 月':R.days===1?hm(b.start):md(b.start);
+  const label=R.period==='month'?md(b.start).slice(0,2)+' 月':R.days===1&&R.period==='fixed'?hm(b.start):md(b.start);
   const every=Math.ceil(R.bins.length/5);
   return i%every?'':'<span style="left:'+(100*(i+.5)/R.bins.length)+'%">'+label+'</span>';
  }).join('');
@@ -710,10 +720,14 @@ function render(){
   return;
  }
  let msg='';
- if(imported)msg='<div class="notice">'+icon('upload')+'<span>临时预览 · '+full(N)+' 条请求，截止 '+date(H.at)+(H.omitted?'，跳过 '+full(H.omitted)+' 条无效或范围外记录':'')+'</span><button data-act="restore">返回本地快照 '+icon('go')+'</button></div>';
+ if(imported)msg='<div class="notice">'+icon('upload')+'<span>临时预览 · '+full(requestTotal)+' 次请求，截止 '+date(H.at)+(H.omitted?'，跳过 '+full(H.omitted)+' 条无效或范围外记录':'')+'</span><button data-act="restore">返回本地快照 '+icon('go')+'</button></div>';
  if(H.warnings?.length)msg+='<div class="notice warn">'+icon('info')+'<span>'+esc(H.warnings.join(' '))+'</span></div>';
  if(N&&T[N-1]>=R.start+day&&(R.days>30||R.end<=T[N-1])){
   msg+='<div class="notice">'+icon('calendar')+'<span>当前来源最早的可用记录为 '+date(T[N-1])+'，更早的日期没有可用记录。</span></div>';
+ }
+ if(R.a.daily){
+  const detail=st.view===2&&st.status==='日汇总'?'':'<button data-act="dailyRows">查看日汇总 '+icon('next')+'</button>';
+  msg+='<div class="notice">'+icon('calendar')+'<span>含 CC Switch 补录的 '+full(R.a.daily)+' 次 Claude Code 请求。日汇总不含具体时刻、会话、Bot 和速度。</span>'+detail+'</div>';
  }
  const chosen=selectedInfo();
  const chips=(st.bucket||st.model!=='all'||st.source!=='all'||st.bot!=='all'||st.status!=='all'||st.route!=='all')?'<div class="pills">'+chosen.items+(st.bucket?'<button data-act="clearbucket">'+bucketLabel(st.bucket)+' '+icon('close')+'</button>':'')+(st.route!=='all'?'<button data-act="unroute"><span>'+esc(routes[+st.route])+'</span>'+icon('close')+'</button>':'')+'<button class="textbtn" data-act="clear">'+icon('close')+'清除筛选</button></div>':'';
@@ -743,7 +757,7 @@ const manyModels=()=>R.kind==='model'&&R.keys.length>4;
 const distributionLabel=()=>R.kind==='model'&&R.period==='month'?'按月查看':'查看全部';
 function charts(){
  let cap=(R.kind==='bot'?'Bot ':labels[R.kind])+'分布 <small class="shareBasis">'+(costMode()?'费用':st.metric?'请求':'Token')+' 占比</small>',group=R.kind==='bot'?'个分组':'个'+(R.kind==='route'?'途径':labels[R.kind]);
- const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
+ const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':R.period==='day'?'每日':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
  return '<div class="split'+(manyModels()?' manyModels':'')+'"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+entityLabel(R.kind,k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">'+distributionLabel()+' '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
 }
 function rank(k,j){
@@ -968,8 +982,18 @@ narrowCalendar.addEventListener('change',()=>{
  const grid=$('.calendarGrid');
  if(grid&&R?.calendar)grid.innerHTML=calendarGrid();
 });
+// No hourly heatmap for a selection that includes whole-day totals.
+function dailyPanel(){
+ const max=Math.max(1,...R.dayList.map(g=>g[R.metric]));
+ const bars=R.dayList.map((g,i)=>{
+  const t=R.start+i*day,v=g[R.metric];
+  return '<button class="account" data-day="'+(i+st.from)+'" '+(g.n?'':'disabled')+'><span>'+md(t)+'</span><span class="track"><i style="width:'+v/max*100+'%"></i></span><span>'+(!g.n&&t<=H.at?'无记录':dayValue(g,t))+'</span></button>';
+ }).join('');
+ return '<section class="panel"><div class="hd"><h2>每日合计</h2><span class="muted">按日 · '+metrics[st.metric][0]+'</span></div><div class="dailyBars">'+bars+'</div></section>';
+}
 function heatName(row){return R.days<=7?md(R.start+row*day):week[row]}
 function heatPanel(){
+ if(R.a.daily)return dailyPanel();
  const high=Math.max(1,...R.heat.flat());
  let peak='';
  if(R.days<5&&R.a[R.metric]){
@@ -1003,14 +1027,17 @@ function details(){
  if(bots.enabled)cols.splice(1,0,['','Bot']);
  const titles=cols.map(([k,s],j)=>'<th class="'+(j<(bots.enabled?4:3)?'left':'')+'">'+(k?'<button data-sort="'+k+'" class="'+(st.sort===k?'sorted':'')+'">'+s+icon(k!==st.sort?'sort':st.dir===1?'asc':'desc')+'</button>':s)+'</th>').join('');
  const control='<button class="ctrl" data-menu="status">'+(st.status==='all'?'全部状态':st.status)+icon('down','chev')+'</button>';
- return '<section class="panel tablepanel"><div class="hd"><div class="group"><h2>'+full(R.a.n)+' 条请求</h2><span class="muted">'+short(R.a.t)+' Token · '+R.a.fail+' 次失败 · '+R.a.can+' 次取消</span>'+costButton()+'</div>'+control+'</div>'+(R.ids.length?'<div class="scroll"><table><thead><tr>'+titles+'</tr></thead><tbody id="rows">'+rowHTML()+'</tbody></table></div><div class="pages">'+pager()+'</div>':none())+'</section>'
+ const breakdown=R.a.daily?'含 '+full(R.a.daily)+' 次日汇总补录 · 共 '+full(R.ids.length)+' 行':R.a.fail+' 次失败 · '+R.a.can+' 次取消';
+ return '<section class="panel tablepanel"><div class="hd"><div class="group"><h2>'+full(R.a.n)+' 条请求</h2><span class="muted">'+short(R.a.t)+' Token · '+breakdown+'</span>'+costButton()+'</div>'+control+'</div>'+(R.ids.length?'<div class="scroll"><table><thead><tr>'+titles+'</tr></thead><tbody id="rows">'+rowHTML()+'</tbody></table></div><div class="pages">'+pager()+'</div>':none())+'</section>'
 }
 function rowHTML(){
  return R.ids.slice(st.page*pageSize,st.page*pageSize+pageSize).map(r=>{
-  let [s,m,,state]=dim(r);
+  const d=dim(r),[s,m,,state]=d,count=dailyCount(d);
   const slot=bots.byDim[D[r]],label=esc(bots.names[slot]);
-  const botCell=bots.enabled?'<td class="left">'+dot(palette.bot[slot])+'<span class="srcLabel" title="'+label+'">'+label+'</span></td>':'';
-  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="展开请求">'+stamp(T[r])+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+(providerMark(m)||dot(modelColors[m]))+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td>'+speedCell(requestSpeed(r))+'<td><span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span></td></tr>';
+  const botCell=!bots.enabled?'':count?'<td class="left muted">—</td>':'<td class="left">'+dot(palette.bot[slot])+'<span class="srcLabel" title="'+label+'">'+label+'</span></td>';
+  const when=count?date(T[r])+'<small class="ratio">日汇总 · '+full(count)+' 次</small>':stamp(T[r]);
+  const status=count?'<span class="muted">成功 '+full(d[7])+' 次</span>':'<span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span>';
+  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="'+(count?'展开 CC Switch 日汇总':'展开请求')+'">'+when+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+(providerMark(m)||dot(modelColors[m]))+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td>'+speedCell(requestSpeed(r))+'<td>'+status+'</td></tr>';
  }).join('')
 }
 function pager(){
@@ -1023,16 +1050,26 @@ function dialogue(title,body){
  if(!d.open)d.showModal();d.scrollTop=0;
 }
 function request(r){
- let [s,m,e,status,route]=dim(r),speed=requestSpeed(r);
- const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],...(bots.enabled?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),['时间',date(T[r])+' '+stamp(T[r]).slice(6)],['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],...(providerName(m)?[['模型厂商',providerName(m)]]:[]),['请求状态',status],['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)],['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])],['输出速度',rateLabel(speed)+(speedBasis(speed)?' · '+speedBasis(speed):'')]];
- dialogue('请求详情','<div class="infobox"><b>'+full(tok(r))+' Token</b></div>'+pairs.map(([k,v])=>'<div class="row"><span>'+k+'</span><b>'+(k==='模型厂商'?providerMark(m):'')+esc(v)+'</b></div>').join('')+'<button class="ctrl main" data-pair="'+s+','+modelIDs[m]+'">筛选同来源和模型的请求</button>')
+ const d=dim(r),[s,m,e,status,route]=d,count=dailyCount(d);
+ const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],
+  ...(bots.enabled&&!count?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),
+  count?['日期',date(T[r])]:['时间',date(T[r])+' '+stamp(T[r]).slice(6)],
+  ['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],...(providerName(m)?[['模型厂商',providerName(m)]]:[]),
+  ...(count?[['请求次数',full(count)],['成功次数',full(d[7])]]:[['请求状态',status]]),
+  ['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)]];
+ if(!count){
+  const speed=requestSpeed(r);
+  pairs.push(['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])],['输出速度',rateLabel(speed)+(speedBasis(speed)?' · '+speedBasis(speed):'')]);
+ }
+ dialogue(count?'CC Switch 日汇总':'请求详情','<div class="infobox"><b>'+full(tok(r))+' Token</b>'+(count?'<br>按当日模型用量补录，缺少逐次请求明细。':'')+'</div>'+pairs.map(([k,v])=>'<div class="row"><span>'+k+'</span><b>'+(k==='模型厂商'?providerMark(m):'')+esc(v)+'</b></div>').join('')+'<button class="ctrl main" data-pair="'+s+','+modelIDs[m]+'">筛选同来源和模型的请求</button>')
 }
 function info(){
  const additional=H.orca?'本次另合并了 '+H.orca+' 个 Orca 托管的 Devin 会话库，按账号编号末六位区分。Devin Local 是默认目录，可能包含使用系统登录的 Orca 会话。':'';
- const source=live?'只读取已授权工具的本地会话，'+syncLabel()+'。点击「管理本地来源」可更改授权。刷新频率和状态栏可在 Orca「设置 → 插件 → Token Atlas」中调整。</p><p>近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。平时只刷新今天。查看历史日期时点击刷新，或按住 Shift 点击刷新，可核对已加载的整个时段。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
+ const source=live?'只读取已授权的本地来源，'+syncLabel()+'。点击「管理本地来源」可更改授权。刷新频率和状态栏可在 Orca「设置 → 插件 → Token Atlas」中调整。</p><p>近一年指含今天在内的 365 个北京时间自然日。首次选择近一年或更早的自定义日期会加载历史记录。平时只刷新今天。查看历史日期时点击刷新，或按住 Shift 点击刷新，可核对已加载的整个时段。'+additional:imported?'正在预览你选择的 CSV。刷新网页即可回到本地快照。':'此文件是离线快照。要查看实时用量，请在标签页的「＋」菜单选择「Token Atlas 用量看板」。'+additional;
  const legacy=routes.includes('Magpie 网关')?'此快照含有网关记录，未计入网关在本地拒绝的请求。':'';
- dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(N)+' 条请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div>'+
+ dialogue('数据来源与更新',(live&&hostState.access?'<button class="ctrl" data-act="readers">'+icon('layers')+'管理本地来源</button>':'')+'<div class="infobox"><b>'+full(requestTotal)+' 次请求 · '+models.length+' 个模型 · '+agents.length+' 个 Agent · '+H.sources.length+' 个来源</b><br>'+date(H.begin)+' 至 '+date(H.at)+' '+stamp(H.at).slice(6)+' · 北京时间</div>'+
   '<h3>如何更新？</h3><p>'+source+'</p>'+
+  '<h3>Claude Code 早期记录缺失？</h3><p>若本机 CC Switch 保留了日汇总，可在「管理本地来源」勾选「CC Switch 历史补录」并查看「近一年」。仅补昨天及以前的记录，同日同型号已有 Claude Code 用量时保留原明细。汇总按天估价，不推断单次长上下文、会话、Bot 或耗时。</p>'+
   '<h3>如何计算输出速度？</h3><p>'+rateNote+'点击概览中的「输出速度」查看两个口径的分时变化和模型排行。</p>'+
   '<h3>如何查看 Bot 用量？</h3><p>检测到 Orca Bot 后可按 Bot 筛选或对比。每次请求最多归入一个 Bot。普通会话和无法可靠归属的请求计入「未归属」，选择「仅看 Bot」可排除这部分。Agent 表示发起调用的工具。</p>'+
   '<h3>图标代表谁？</h3><p>模型旁的图标表示按型号识别的模型厂商。悬停可看厂商名，也可在模型列表搜索厂商。来源列记录发起调用的工具或账号，实际计费渠道可能不同。无法确认厂商时保留原名。</p>'+
@@ -1101,7 +1138,7 @@ function menu(el){
   const groups=[...sourceSets].filter(([key,g])=>key!=='multi'&&(g.members.size>1||g.name!==H.sources[[...g.members][0]]));
   if(groups.length)html+='<div class="menu-title">来源分组</div>'+groups.map(([key,g])=>item(key,g.name,g.c,g.members.size+' 个来源')).join('')+'<div class="hr"></div>';
   H.sources.forEach((s,i)=>html+=item(i,s,palette.source[i],s===H.agents[i]?'':H.agents[i]));
- }else if(k==='status')html+=['正常','失败','取消'].map(v=>item(v,v)).join('');
+ }else if(k==='status')html+=['正常','失败','取消',...(dailyRows.length?['日汇总']:[])].map(v=>item(v,v)).join('');
  else{
   const valid=new Set(H.dims.filter((d,i)=>botOK(i)&&sourceOK(d[0])&&routeOK(d[4])).map(d=>d[1]));
   html+=models.map((m,i)=>valid.has(m)?item(i,m,modelColors[m],providerName(m)):'').join('')
@@ -1120,18 +1157,21 @@ async function download(){
  toast('正在生成 CSV…');
  const sourceLabel=imported?'CSV':H.native?'本地会话':'Magpie',fields=[T,D,I,O,C,W,F,L,S,H,P,origins],dateStart=date(R.start),dateEnd=date(R.end-day);
  const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s};
- const pieces=['\ufeff时间 (UTC+8),Agent,来源,记录方式,模型,推理强度,Token 总量,新输入,缓存读取,缓存写入,输出,首字耗时 (ms),总耗时 (ms),状态,预估费用 (USD),计价来源'+(bots.enabled?',Bot':'')+',输出速度 (Token/s),速度口径\r\n'];
- const ids=R.ids.slice(),directory=bots;
+ const ids=R.ids.slice(),directory=bots,includeCounts=!!R.a.daily;
+ const pieces=['\ufeff时间 (UTC+8),Agent,来源,记录方式,模型,推理强度,Token 总量,新输入,缓存读取,缓存写入,输出,首字耗时 (ms),总耗时 (ms),状态,预估费用 (USD),计价来源'+(directory.enabled?',Bot':'')+',输出速度 (Token/s),速度口径'+(includeCounts?',请求数,成功数':'')+'\r\n'];
  for(let j=0;j<ids.length;j+=10000){
-  const [T,D,I,O,C,W,F,L,S,H,P,origins]=fields; let s=ids.slice(j,j+10000).map(r=>{const [src,m,e,state,route]=H.dims[D[r]];
+  const [T,D,I,O,C,W,F,L,S,H,P,origins]=fields; let s=ids.slice(j,j+10000).map(r=>{
+   const d=H.dims[D[r]],[src,m,e,state,route]=d,count=dailyCount(d);
    const speed=addSpeed(speedStats(),O[r],F[r],L[r],state);
-   return [iso(T[r]).slice(0,19).replace('T',' '),H.agents[src],H.sources[src],route,m,e,I[r]+C[r]+O[r]+W[r],I[r],C[r],W[r],O[r],F[r]||'',L[r]||'',state,P[r]===NA?'':priceString(P[r]),P[r]===NA?'未计价':SWE_SOURCE[origins[r]]||sourceLabel,...(directory.enabled?[directory.names[directory.byDim[D[r]]]]:[]),speedBasis(speed)?+speedValue(speed).toPrecision(8):'',speedBasis(speed)].map(quote).join(',')}).join('\r\n');
+   return [count?date(T[r]):iso(T[r]).slice(0,19).replace('T',' '),H.agents[src],H.sources[src],route,m,e,I[r]+C[r]+O[r]+W[r],I[r],C[r],W[r],O[r],F[r]||'',L[r]||'',state,P[r]===NA?'':priceString(P[r]),P[r]===NA?'未计价':SWE_SOURCE[origins[r]]||sourceLabel,
+    ...(directory.enabled?[count?'':directory.names[directory.byDim[D[r]]]]:[]),speedBasis(speed)?+speedValue(speed).toPrecision(8):'',speedBasis(speed),
+    ...(includeCounts?[count||1,count?d[7]:Number(state==='正常')]:[])].map(quote).join(',')}).join('\r\n');
   pieces.push(s+'\r\n');await new Promise(res=>setTimeout(res,0))
  }
  const data=new Blob(pieces,{type:'text/csv;charset=utf-8;'});
  if(data.size>64*1024*1024){toast('文件超过 64 MiB，请缩小导出范围');return}
  const bytes=await data.arrayBuffer();
- dialogue('导出用量','<p>按当前筛选整理了 '+full(ids.length)+' 条记录，将保存为 CSV。'+(directory.enabled?'文件包含 Bot 名称，分享前请检查。':'')+'</p><button id="saveCsv" class="ctrl main">选择保存位置</button>');
+ dialogue('导出用量','<p>按当前筛选整理了 '+full(ids.length)+' 条记录，将保存为 CSV。'+(includeCounts?'日汇总按每天每个模型一行导出，请按「请求数」列求和。':'')+(directory.enabled?'文件包含 Bot 名称，分享前请检查。':'')+'</p><button id="saveCsv" class="ctrl main">选择保存位置</button>');
  $('#saveCsv').onclick=async()=>{
   try{
    const saved=await orca.files.saveAs({suggestedName:'Token-Atlas_'+dateStart+'_'+dateEnd+'.csv',mimeType:'text/csv',data:bytes});
@@ -1253,6 +1293,7 @@ document.addEventListener('click',ev=>{
  if(d.act==='history'){if(!R)st.preset=4;requestYear();return}
  if(d.act==='sync'){refreshLive(ev.shiftKey);return}
  if(d.act==='speed'){speedReport();return}
+ if(d.act==='dailyRows'){drill(st.bucket,{status:'日汇总'});return}
  if(d.speedMode!==undefined){
   speedReport(d.speedMode==='1');
   $('#modal [data-speed-mode="'+d.speedMode+'"]').focus({preventScroll:true});return

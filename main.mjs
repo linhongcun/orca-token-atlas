@@ -39,6 +39,10 @@ export function service(orca,files,clock=now){
   // the refresh window, so a failed expansion cannot change subsequent scans.
   const historyDays=()=>data && midnight(data.header.at)-data.header.begin===364*DAY?365:30;
   const historyReady=()=>historyDays()===365&&midnight(data.header.at)===midnight(clock());
+  // Today's incremental scan never visits the CC Switch database. Keep
+  // its historical warning until the next full scan without forcing one.
+  const currentWarnings=h=>JSON.stringify(selected.includes('ccswitch')
+    ? h.warnings.filter(s=>!s.includes('CC Switch')) : h.warnings);
   function progress(){
     return {appearance,access:{readers,selected},
       interval:cfg.interval,busy:!!job||initializing,scanDays:job?.days??0,error,
@@ -97,7 +101,7 @@ export function service(orca,files,clock=now){
           const n=value.header.n,remap={};
           try{
             if(data.header.incomplete||value.header.incomplete||value.header.sourceKey!==data.header.sourceKey ||
-               JSON.stringify(value.header.warnings)!==JSON.stringify(data.header.warnings))throw Error('sources');
+               currentWarnings(value.header)!==currentWarnings(data.header))throw Error('sources');
             value=mergeToday(data,value,remap);
           }catch{
             controller.days=controller.expand?365:windowDays;announce();
@@ -148,6 +152,9 @@ export function service(orca,files,clock=now){
   // Older Orca profiles can still have a saved source setting.
   async function loadSelection(initial=false){
     if(stopped)return;
+    // A history-only grant may have no rows in the past month. Keep an
+    // already requested year when enabling backfill on an existing view.
+    const backfillYear=selected.includes('ccswitch')&&(selected.length===1||historyDays()===365);
     epoch++;initializing=true;error='';
     job?.abort();job=null;accept(null,null);announce();
     if(needsAccess()){
@@ -159,7 +166,7 @@ export function service(orca,files,clock=now){
     }catch{error='缓存无法读取，请重新刷新。'}
     if(stopped)return;
     initializing=false;
-    if(cfg.interval||!initial)start(true);
+    if(cfg.interval||!initial)start(true,backfillYear?365:historyDays());
     else announce();
   }
   async function configure(){

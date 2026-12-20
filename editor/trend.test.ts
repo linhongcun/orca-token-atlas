@@ -100,3 +100,17 @@ test('Short windows keep existing sub-day and daily intervals',()=>{
   assert.equal(current.ranges.length,7)
   assert.equal(current.ranges[6].start,start+3600)
 })
+
+test('Daily rollups never appear in a midnight hour, even on a single day',()=>{
+  const start=midnight('2026-06-05')
+  for(const days of [1,2,7,14,30]){
+    const end=start+days*day
+    const t=trendTimeline(start,end,end,true)
+    assert.equal(t.period,'day')
+    assert.equal(t.ranges.length,days)
+    assert.deepEqual(t.ranges[0],{start,end:start+day})
+    assert.equal(t.ranges.at(-1)?.end,end)
+  }
+  assert.equal(trendTimeline(start,start+day,start+day).ranges.length,24)
+  assert.equal(trendTimeline(start,start+365*day,start+365*day,true).period,'month')
+})
