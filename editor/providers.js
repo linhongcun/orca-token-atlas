@@ -9,7 +9,7 @@ const families = [
   ['Google', /^(?:gemini|gemma)(?=$|[- .\d])/i],
   ['Cognition', /^swe[- ]?\d+(?=$|[- .])/i],
   ['DeepSeek', /^deepseek(?=$|[- .\d])/i],
-  ['Moonshot AI', /^(?:kimi|moonshot)(?=$|[- .\d])/i],
+  ['Moonshot AI', /^(?:kimi|moonshot)(?=$|[- .\d])|^k3(?:-256k|\.1-pro(?:-highspeed)?)?$/i],
   ['xAI', /^grok(?=$|[- .\d])/i],
   ['Z.ai', /^(?:chat)?glm(?=$|[- .\d])/i],
   ['Alibaba', /^qwen(?=$|[- .\d])/i],
@@ -21,6 +21,8 @@ const families = [
 
 export function providerName(model) {
   const id=String(model??'').split('/').pop().trim().replaceAll('_','-')
+  if(id==='claude-ocx-native--gpt-5.6-terra')return 'OpenAI'
+  if(id==='claude-ocx-xai--grok-4.5')return 'xAI'
   return families.find(([,pattern])=>pattern.test(id))?.[0] || ''
 }
 

@@ -71,9 +71,11 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 </details>
 
-### 升级到 v2.7
+### 升级到 v2.8
 
 已安装的用户请在 **设置 → 插件** 中检查更新。通过 GitHub 安装的用户也可运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
+
+v2.8 的[内置价表](#内置价表)支持按厂商、型号和别名搜索。已有快照会在升级后按新价表重新估算，不需要重新导入或授权。
 
 v2.7 新增可选的 [Cursor 请求统计](#查看-cursor-请求)。原有工具与 [Claude Code 历史补录](#补录-claude-code-历史) 的选择保持不变。升级后需要在本地来源中勾选 Cursor 才会读取。
 
@@ -216,13 +218,35 @@ Claude Code 的旧会话可能已被[自动清理](https://code.claude.com/docs/
 
 SWE-2.1 默认按每百万新输入 **$2**、输出 **$10**、缓存读取 **$0.20** 折算模型价值。Pro、Max、Teams 套餐中的本地使用可能免额外费用，也可切换为套餐内免费、试用或企业 ACU 规则。Ultrafast、云端、网关及存在未定价缓存写入的请求不套用该本地规则。
 
-内置价表采用公开 API 标准价估算模型价值，所有历史请求使用同一版价表。支持的 GPT 模型按单次总输入（含缓存）是否超过 272,000 Token 切换长上下文价格，缓存写入采用短期费率。DeepSeek Flash 统一按峰时价估算。订阅减免、折扣、不同的缓存时长及工具附加费可能影响实际账单。无法可靠计价的请求单列为「未计价」，可点击模型旁的「设置单价」自行补充。
+### 内置价表
 
-Gemini 4 Helium 和 Gemini Helium 按 [Google Gemini API 标准价](https://aistudio.google.com/docs/pricing#gemini-helium) 折算（2026-12-20 核对）。每百万 Token 的新输入为 **$1.50**，输出（含思考）为 **$7.50**，隐式缓存读取为 **$0.075**。已有快照会自动重算。记录中如有单独的缓存写入量且没有可用报价，仍显示未计价。
+在 **费用明细与单价 → 查看内置价表** 中可以搜索厂商、型号或别名。即使还没用过某个型号，也能查询它的公开单价。价表随插件发布，在本机离线计算。以下截图使用模拟快照。
 
-具体单价可查 [pricing.js](editor/pricing.js)，参考 [OpenAI](https://developers.openai.com/api/docs/pricing)、[Google](https://ai.google.dev/gemini-api/docs/pricing)、[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)、[DeepSeek](https://api-docs.deepseek.com/quick_start/pricing) 和 [Grok](https://docs.x.ai/developers/models/grok-4.5) 的公开价格。
+![搜索模型单价，查看不同输入长度对应的新输入、输出和缓存价格](docs/screenshots/prices-dark.png)
 
-SWE 单价来自 [Devin 模型文档](https://docs.devin.ai/desktop/models)，于 2026-12-18 核对。规则保存在代码中，优惠期按美国太平洋时间判断。插件不会查询你的套餐或账单。
+截至 2026-12-20，内置价表覆盖 11 家厂商的 112 个型号。按每百万 Token 的美元标准价估算模型价值。别名只参与匹配，不合并历史标签，也不重复统计。短期缓存写入、隐式缓存读取和文本输入按相应厂商的公开口径估算。横线表示缺少该项公开报价。记录有该项用量时整条保留为未计价，除非存在会话报价或自定义单价。
+
+| 厂商与官方来源 | 估算规则 |
+| --- | --- |
+| [OpenAI](https://developers.openai.com/api/docs/pricing) · [Codex](https://developers.openai.com/api/docs/models/gpt-5-codex) | 支持长上下文档的 GPT 型号在单次输入超过 272,000 时整次切档。短期写入按 30 分钟。 |
+| [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Fable、Mythos、Opus、Sonnet、Haiku。Haiku 5.5 输入超过 100,000 时整次按 5 倍计，缓存写入按 5 分钟。 |
+| [Google](https://aistudio.google.com/docs/pricing) · [Argon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/) · [缓存变更](https://aistudio.google.com/docs/caching#gemini-4-caching-pricing-changes) | Gemini 3.1 Pro Preview 输入超过 200,000 时切档。Argon 含 Trial，2026-11-30 及以前按首发价。3.6 和 3.8 Flash 从 2027-01-01 调价。2027-01-12 起现有 Gemini 4 系列含 Helium 按新规则处理单列的缓存写入。 |
+| [xAI](https://docs.grok.com/developers/pricing) | Grok 4.3、4.5、4.6、4.7 的输入达到 200,000 时按 2 倍计，4.7 Fast 按 1.5 倍。 |
+| [Cognition](https://docs.devin.ai/desktop/models) | SWE-2.1 标准版保留套餐选项。Ultrafast 单列。 |
+| [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) | Flash 和 V4 Pro 统一按峰时价折算，不推测实际折扣。 |
+| [Z.ai](https://docs.z.ai/guides/overview/pricing) | GLM 系列采用国际 API 价格，免费型号单列为零。 |
+| [Moonshot AI](https://www.kimi.ai/resources/model-api) · [Kimi Code 别名](https://www.kimi.ai/help/kimi-code/models) | K3 系列按 5 分钟缓存写入。k3 和 k3-256k 按 Kimi K3 折算。 |
+| [MiniMax](https://platform.minimax.io/docs/pricing/overview) | 采用国际标准端点价格，M3 输入超过 512,000 时切档。 |
+| [阿里云](https://docs.qwencloud.com/developer-guides/getting-started/pricing) · [Qwen3.8 Max](https://www.qwencloud.com/models/qwen3.8-max) | 采用新加坡国际区价格。缓存读写按隐式读取和短期写入估算。 |
+| [Mistral AI](https://docs.mistral.ai/inference/pricing) | 采用全球端点标准价，不含地区附加费。 |
+
+分档按每次请求的输入总量（含缓存）判断，日汇总无法还原单次长度，使用基础档。价表展示快照日期对应的单价。除已注明的时间规则外，历史记录按本版单价折算。Google 的日期变更以 UTC 零点为估算边界。套餐减免、缓存时长、批处理和工具附加费可能影响实际账单。
+
+Codex Auto Review、GPT-5.3 Codex Spark、Compactor 和 SWE-2 Lightning 等缺少可核实独立报价的标签仍显示未计价，可单独设置价格。Cursor 仅请求记录不参与费用估算。
+
+各档单价见 [rateCards.js](editor/rateCards.js)，计价顺序和套餐规则见 [pricing.js](editor/pricing.js)。
+
+SWE 单价来自 [Devin 模型文档](https://docs.devin.ai/desktop/models)，于 2026-12-20 核对。规则保存在代码中，优惠期按美国太平洋时间判断。插件不会查询你的套餐或账单。
 
 ## 隐私与权限
 

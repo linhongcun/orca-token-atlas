@@ -428,6 +428,34 @@ dialog .sweBox p{font-size:12px;line-height:1.6;margin:4px 0 0}
 .costNote{margin:5px 0}
 .rateMore summary{font-size:13px;cursor:pointer;color:var(--violet);padding-top:7px}
 .rateMore button{display:flex}
+.catalogLink{display:flex;gap:5px;margin:10px 0 0 auto;font-size:13px}
+.catalogLink .icon{width:14px;height:14px}
+dialog:has(.catalogList){width:min(710px,94%)}
+.catalogTools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted)}
+.catalogTools button{color:var(--violet)}
+.catalogSearch{position:static;background:var(--slight);padding:8px 11px;margin:14px 0 10px;border:1px solid var(--line);border-radius:10px}
+.catalogSearch span{font-size:12px;white-space:nowrap}
+.catalogList{height:clamp(156px,55vh,580px);overflow:auto;scrollbar-width:thin;border:1px solid var(--line);border-radius:12px;font-size:13px}
+.catalogLine{display:grid;grid-template-columns:minmax(0,2.9fr) repeat(4,minmax(0,1fr));gap:6px;align-items:center;text-align:right}
+.catalogHead{background:var(--soft);color:var(--muted);position:sticky;top:0;padding:9px 12px;font-size:12px}
+.catalogLine>div{text-align:left;overflow-wrap:anywhere}
+.catalogLine b{font-weight:590}
+.catalogLine small{display:block;color:var(--muted);font-size:12px}
+.catalogModel{padding:11px 12px;border-bottom:1px solid var(--line)}
+.catalogModel:hover{background:var(--slight)}
+.catalogModel:last-of-type{border:0}
+.catalogModel p,.catalogNote{font-size:12px;margin-top:4px}
+.catalogLine+.catalogLine,.catalogNote{margin-top:8px}
+.catalogEmpty{padding:24px 12px;text-align:center}
+@media(max-width:610px){
+ dialog:has(.catalogList){padding:16px 12px}
+ .catalogLine{grid-template-columns:repeat(4,minmax(0,1fr));text-align:left;font-size:12px;gap:5px}
+ .catalogLine>div{grid-column:1/-1}
+ .catalogHead>div{display:none}
+ .catalogLine b{font-size:13px}
+ .catalogLine small{display:inline-block;margin-left:3px}
+ .catalogModel,.catalogHead{padding:9px}
+}
 .rateMore .icon{width:13px}
 .rateInputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0}
 .rateInputs label{font-size:13px;color:var(--muted)}

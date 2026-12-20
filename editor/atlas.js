@@ -53,7 +53,8 @@ let agents,routes,agentIdx,sets,palette,sourceSets,bots;
 const tok=i=>I[i]+O[i]+C[i]+W[i],dim=i=>H.dims[D[i]], dayNum=t=>Math.floor((t-H.begin)/day),asTime=d=>H.begin+d*day;
 const modelName=s=>s==='all'?'全部模型':s==='multi'?st.picks.model.length+' 个模型':models[+s],sourceName=s=>s==='all'?'全部来源':sourceSets.get(s)?.name||H.sources[+s];
 const active=flag=>flag?'on':'',dot=c=>'<i class="dot" style="--c:'+c+'"></i>';
-import {PRICE_UNIT,isSweQuote,standardRates,NO_PRICE,UNQUOTED,SWE_MODES,SWE_SOURCE,quoteRows,sweListCost,sweModeOrDefault} from './pricing.js';
+import {catalog,lookupCard,tiersAt} from './rateCards.js';
+import {PRICE_UNIT,isSweQuote,NO_PRICE,UNQUOTED,SWE_MODES,SWE_SOURCE,quoteRows,sweListCost,sweModeOrDefault} from './pricing.js';
 const NA=NO_PRICE,usdScale=PRICE_UNIT,rateScale=1000000;
 let P,baseP,origins,rateMap=new Map(),unquotedModels,sweMode='list';
 const priceString=v=>(v/usdScale).toFixed(v%100?8:6);
@@ -130,6 +131,42 @@ function sweSummary(){
    (a.swe&&sweMode!=='list'?'<p>同等用量按标准价折算为 '+dollarsFor(a.sweList)+'。</p>':'')+
    '<p>'+detail+promo+'</p><p>Pro、Max、Teams 在 Devin 本地使用标准版可免额外费用。仅补算本地记录，云端与 Ultrafast 除外。</p></section>'
 }
+const rateColumns=['新输入','输出','缓存读取','缓存写入'];
+const rateText=n=>n==null?'—':'$'+n;
+function tierText(tiers,i){
+ if(tiers.length===1)return '';
+ if(!i)return '≤ '+full(tiers[1].min-1);
+ const start=full(tiers[i].min);
+ return tiers[i+1]?start+' – '+full(tiers[i+1].min-1):'≥ '+start
+}
+const cardNote=card=>[card.peak?'按峰时价折算':'',card.note].filter(Boolean).join(' · ');
+function catalogRow(card){
+ const tiers=tiersAt(card,H.at),note=cardNote(card);
+ return '<section class="catalogModel">'+tiers.map(({rates},i)=>{
+  const band=tierText(tiers,i);
+  return '<div class="catalogLine"><div>'+(i?'':'<b>'+modelLabel(card.name)+'</b>')+
+   (band?'<small>输入 '+band+'</small>':'')+'</div>'+
+   rates.map((n,j)=>'<span aria-label="'+rateColumns[j]+' '+rateText(n)+'">'+rateText(n)+'</span>').join('')+'</div>'
+ }).join('')+(note?'<p>'+esc(note)+'</p>':'')+'</section>'
+}
+function showCatalog(){
+ dialogue('内置价表','<div class="catalogTools"><button class="textbtn" data-act="costs">'+icon('back')+'返回费用明细</button><span>美元 / 百万 Token</span></div>'+
+  '<label class="menuSearch catalogSearch">'+icon('search')+'<input type="search" id="catalogQuery" placeholder="搜索模型、别名或厂商" aria-label="搜索内置价表" autocomplete="off"><span role="status"></span></label>'+
+  '<div class="catalogList" tabindex="0" aria-label="模型标准单价"><div class="catalogLine catalogHead"><div>模型</div>'+rateColumns.map(c=>'<span>'+c+'</span>').join('')+'</div>'+
+  catalog.map(catalogRow).join('')+'<p class="catalogEmpty" hidden>没有匹配的型号，请尝试其他名称。</p></div>'+
+  '<p class="catalogNote">快照日期 '+date(H.at)+' · 输入含缓存，写入按短期价。— 表示无单独报价。未计自定义价或套餐减免。</p>')
+ const search=$('#catalogQuery'),list=$('.catalogList'),items=$$('.catalogModel');
+ const key=s=>s.toLowerCase().replace(/[\s_-]+/g,'');
+ const keys=catalog.map(c=>[c.name,providerName(c.name),...c.aliases.filter(a=>!a.startsWith('claude-ocx-'))].map(key));
+ search.oninput=()=>{
+  const q=key(search.value.replace(/^claude-ocx-(native|xai)--/i,''));let count=0;
+  items.forEach((el,i)=>{el.hidden=!keys[i].some(k=>k.includes(q));if(!el.hidden)count++});
+  $('.catalogSearch [role=status]').textContent=full(count)+' 个型号';
+  $('.catalogEmpty').hidden=!!count;list.scrollTop=0
+ };
+ search.oninput();
+ if(matchMedia('(pointer:fine)').matches)search.focus({preventScroll:true})
+}
 function costs(){
  const activeModels=R.by.model.map((g,i)=>({g,i})).filter(k=>k.g.n).sort((a,b)=>b.g.usd-a.g.usd||b.g.n-a.g.n);
  const rows=activeModels.map(({g,i})=>{
@@ -139,8 +176,9 @@ function costs(){
  }).join('');
  const unlisted=models.map((m,i)=>unquotedModels.has(m)&&!R.by.model[i].n?'<button class="rateEdit" data-rate="'+i+'">'+modelLabel(m)+' '+icon('next')+'</button>':'').join('');
  const basis=imported?'CSV 中的逐次费用':H.native?'会话中可用的逐次费用':'Magpie 导出的逐次费用';
- dialogue('费用明细','<div class="infobox"><div class="billTop"><span>预估费用 · USD</span><b>'+totalCost(R.a)+'</b></div>'+full(R.a.priced)+' 次已计价 · '+full(missing(R.a))+' 次未计价'+(R.a.manual?' · 自定义 '+full(R.a.manual)+' 次':'')+'</div>'+sweSummary()+
-   '<div class="billRows">'+(rows||'<p>当前筛选下没有记录。</p>')+'</div><h3>统计口径</h3><p>Cursor 仅请求记录没有 Token，不套用单价。优先保留'+basis+'。缺价时先用自定义单价，再按所选方式折算 SWE-2.1。'+(H.native?'其他已知模型按内置 API 标准价折算，支持的 GPT 型号超过 272K 输入按长上下文计价。缓存写入采用短期单价。DeepSeek Flash 统一按峰时价估算。':'')+'金额后的 + 表示仍有未计价请求。实际扣费以服务商账单为准。</p><p class="costNote">'+(live?'计价设置保存在 Orca 插件中，状态栏和侧栏同步更新。':'文件快照的计价设置只在当前标签页有效。')+'</p>'+(unlisted?'<details class="rateMore"><summary>其他可补价的模型</summary>'+unlisted+'</details>':''))
+ dialogue('费用明细','<div class="infobox"><div class="billTop"><span>预估费用 · USD</span><b>'+totalCost(R.a)+'</b></div>'+full(R.a.priced)+' 次已计价 · '+full(missing(R.a))+' 次未计价'+(R.a.manual?' · 自定义 '+full(R.a.manual)+' 次':'')+'</div>'+
+   '<button class="rateEdit catalogLink" data-act="catalog">'+icon('rows')+'查看内置价表 '+icon('next')+'</button>'+sweSummary()+
+   '<div class="billRows">'+(rows||'<p>当前筛选下没有记录。</p>')+'</div><h3>统计口径</h3><p>Cursor 仅请求记录没有 Token，不套用单价。优先保留'+basis+'。缺价时先用自定义单价，再按所选方式折算 SWE-2.1。'+(H.native?'其他已知模型按内置 API 单价折算。按每次请求的输入量（含缓存）分档，日汇总使用基础档。缓存写入采用短期价，DeepSeek 按峰时价估算。':'')+'金额后的 + 表示仍有未计价请求。实际扣费以服务商账单为准。</p><p class="costNote">'+(live?'计价设置保存在 Orca 插件中，状态栏和侧栏同步更新。':'文件快照的计价设置只在当前标签页有效。')+'</p>'+(unlisted?'<details class="rateMore"><summary>其他可补价的模型</summary>'+unlisted+'</details>':''))
 }
 
 document.addEventListener('change',ev=>{
@@ -150,9 +188,12 @@ document.addEventListener('change',ev=>{
  savePrices(null,null,mode)
 });
 function editPrice(i){
- const name=models[i],rates=rateMap.get(name),card=H.native&&standardRates.get(name);
- const hint=card?'<p>内置标准价（新输入 / 输出 / 缓存读取 / 缓存写入）<br>'+card.slice(0,4).map(n=>n==null?'—':'$'+n).join(' / ')+(card[4]?'。超过 272K 输入时，新输入和缓存费率加倍，输出费率为 1.5 倍。':'')+'</p>':'';
- const inputs=['新输入','输出','缓存读取','缓存写入'].map((key,j)=>'<label>'+key+'<input type="number" name="r'+j+'" min="0" max="1000000" step="0.000001" inputmode="decimal" required placeholder="美元 / 百万 Token" value="'+(rates?rates[j]/rateScale:'')+'"></label>').join('');
+ const name=models[i],rates=rateMap.get(name),card=H.native&&lookupCard(name);
+ const tiers=card?tiersAt(card,H.at):[];
+ const hint=card?'<p>内置标准价（'+rateColumns.join(' / ')+'）<br>'+tiers.map(({rates},j)=>
+  (tiers.length>1?'输入 '+tierText(tiers,j)+' · ':'')+rates.map(rateText).join(' / ')
+ ).join('<br>')+(cardNote(card)?'<br>'+esc(cardNote(card)):'')+'</p>':'';
+ const inputs=rateColumns.map((key,j)=>'<label>'+key+'<input type="number" name="r'+j+'" min="0" max="1000000" step="0.000001" inputmode="decimal" required placeholder="美元 / 百万 Token" value="'+(rates?rates[j]/rateScale:'')+'"></label>').join('');
  dialogue('自定义单价','<div class="infobox"><b>'+modelLabel(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每条记录的费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
 }
 document.addEventListener('submit',ev=>{
@@ -1373,6 +1414,7 @@ document.addEventListener('click',ev=>{
   const b=R.bins[+d.speedBin];if(b)drill([b.start,b.end],{sort:'speed',dir:-1});return
  }
  if(d.act==='costs'){costs();return}
+ if(d.act==='catalog'){showCatalog();return}
  if(d.rate!==undefined){editPrice(+d.rate);return}
  if(d.unrate!==undefined){savePrices(models[+d.unrate],null);return}
  if(d.choose){multiDialog(d.choose);return}
