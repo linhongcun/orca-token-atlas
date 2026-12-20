@@ -1,10 +1,13 @@
 
 import {decode,decodeBase64,watch,restoreHistory} from './bridge.js';
+import {providerName,providerMark} from './providers.js';
 import {appearanceController} from './appearance.js';
 import {botIndex} from './bots.js';
 import {trendTimeline,daySpan,calendarLayout,modelsInBin} from './trend.js';
 import {addSpeed,speedStats,speedValue,speedText,speedBasis,speedHint} from './speed.js';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s)),esc=s=>String(s).replace(/[&<>"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const modelLabel=name=>providerMark(name)+esc(name);
+const entityLabel=(kind,name)=>kind==='model'?modelLabel(name):esc(name);
 const paths={
  speed:'M3.2 18a10 10 0 1 1 17.6 0H3.2ZM12 14l5-6m-7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5.8 10l1.6 1M12 5v2',
  bot:'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 7V3H9M8.5 12v3m7-3v3M1 12v4m22-4v4',
@@ -126,9 +129,9 @@ function costs(){
  const rows=activeModels.map(({g,i})=>{
    const setup=unquotedModels.has(models[i])?'<button class="rateEdit" data-rate="'+i+'">'+(rateMap.has(models[i])?'编辑单价':g.swe?'自定义单价':'设置单价')+'</button>':'';
    const origin=g.swe?' · '+SWE_MODES[sweMode]:g.manual?' · 自定义 '+full(g.manual)+' 次':g.standard?' · 内置价估算':'';
-   return '<div class="costLine">'+dot(palette.model[i])+'<div><b>'+esc(models[i])+'</b><small>'+full(g.priced)+' / '+full(g.n)+' 次已计价'+origin+'</small></div><div><b>'+totalCost(g)+'</b>'+setup+'</div></div>'
+   return '<div class="costLine">'+dot(palette.model[i])+'<div><b>'+modelLabel(models[i])+'</b><small>'+full(g.priced)+' / '+full(g.n)+' 次已计价'+origin+'</small></div><div><b>'+totalCost(g)+'</b>'+setup+'</div></div>'
  }).join('');
- const unlisted=models.map((m,i)=>unquotedModels.has(m)&&!R.by.model[i].n?'<button class="rateEdit" data-rate="'+i+'">'+esc(m)+' '+icon('next')+'</button>':'').join('');
+ const unlisted=models.map((m,i)=>unquotedModels.has(m)&&!R.by.model[i].n?'<button class="rateEdit" data-rate="'+i+'">'+modelLabel(m)+' '+icon('next')+'</button>':'').join('');
  const basis=imported?'CSV 中的逐次费用':H.native?'会话中可用的逐次费用':'Magpie 导出的逐次费用';
  dialogue('费用明细','<div class="infobox"><div class="billTop"><span>预估费用 · USD</span><b>'+totalCost(R.a)+'</b></div>'+full(R.a.priced)+' 次已计价 · '+full(missing(R.a))+' 次未计价'+(R.a.manual?' · 自定义 '+full(R.a.manual)+' 次':'')+'</div>'+sweSummary()+
    '<div class="billRows">'+(rows||'<p>当前筛选下没有记录。</p>')+'</div><h3>统计口径</h3><p>优先保留'+basis+'。缺价时先用自定义单价，再按所选方式折算 SWE-2.1。'+(H.native?'其他已知模型按内置 API 标准价折算，支持的 GPT 型号超过 272K 输入按长上下文计价。缓存写入采用短期单价。DeepSeek Flash 统一按峰时价估算。':'')+'金额后的 + 表示仍有未计价请求。实际扣费以服务商账单为准。</p><p class="costNote">'+(live?'计价设置保存在 Orca 插件中，状态栏和侧栏同步更新。':'文件快照的计价设置只在当前标签页有效。')+'</p>'+(unlisted?'<details class="rateMore"><summary>其他可补价的模型</summary>'+unlisted+'</details>':''))
@@ -144,7 +147,7 @@ function editPrice(i){
  const name=models[i],rates=rateMap.get(name),card=H.native&&standardRates.get(name);
  const hint=card?'<p>内置标准价（新输入 / 输出 / 缓存读取 / 缓存写入）<br>'+card.slice(0,4).map(n=>n==null?'—':'$'+n).join(' / ')+(card[4]?'。超过 272K 输入时，新输入和缓存费率加倍，输出费率为 1.5 倍。':'')+'</p>':'';
  const inputs=['新输入','输出','缓存读取','缓存写入'].map((key,j)=>'<label>'+key+'<input type="number" name="r'+j+'" min="0" max="1000000" step="0.000001" inputmode="decimal" required placeholder="美元 / 百万 Token" value="'+(rates?rates[j]/rateScale:'')+'"></label>').join('');
- dialogue('自定义单价','<div class="infobox"><b>'+esc(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每次费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
+ dialogue('自定义单价','<div class="infobox"><b>'+modelLabel(name)+'</b><br>美元 / 百万 Token</div>'+hint+'<form id="rates" data-index="'+i+'"><div class="rateInputs">'+inputs+'</div><p>仅用于此模型缺少价格的请求，适用于所有来源和日期。请按实际报价填写，免费项填 0。每次费用四舍五入至 0.000001 美元。</p><p class="rateError" role="alert"></p><button class="ctrl main" type="submit">应用单价</button></form><div class="rateFoot"><button class="textbtn" data-act="costs">返回费用明细</button>'+(rates?'<button class="textbtn" data-unrate="'+i+'">移除自定义单价</button>':'')+'</div>')
 }
 document.addEventListener('submit',ev=>{
  const form=ev.target;if(form.id!=='rates')return;
@@ -218,11 +221,16 @@ function withoutFilter(kind){
   return scope().by[kind];
  }finally{st[kind]=saved}
 }
+const searchLabel=k=>k==='model'?'模型或厂商':k==='source'?'来源或 Agent':labels[k];
+function matchesSearch(el,text,q){
+ const provider=el.querySelector('.providerMark')?.dataset.provider||'';
+ return (text+' '+provider).toLowerCase().includes(q)
+}
 function multiDialog(kind){
  const chosen=selected(kind),total=withoutFilter(kind);
  let visible=sets[kind].map((name,i)=>({name,i,g:total[i]})).sort((a,b)=>b.g[R.metric]-a.g[R.metric]||b.g.n-a.g.n);
- const options=visible.map(({name,i,g})=>'<label class="pickitem"><input type="checkbox" value="'+i+'" '+(chosen.includes(i)&&chosen.indexOf(i)<4?'checked':'')+'>'+dot(palette[kind][i])+'<span>'+esc(name)+'</span><small>'+(g.n?(costMode()?totalCost(g,true):metricText(g[R.metric],true)):'暂无记录')+'</small></label>').join('');
- dialogue('对比'+(kind==='bot'?' Bot':labels[kind]),'<p>任选 2 至 4 个'+labels[kind]+'，对比当前时段内的用量和趋势。选择会同步到其他页面。</p><div class="pickbox" data-kind="'+kind+'"><label class="menuSearch">'+icon('search')+'<input type="search" placeholder="搜索'+labels[kind]+'" aria-label="搜索'+labels[kind]+'"></label>'+options+'<p class="emptySearch" hidden>没有匹配的结果</p></div><button class="ctrl main" data-act="confirm">应用对比</button>');
+ const options=visible.map(({name,i,g})=>'<label class="pickitem"><input type="checkbox" value="'+i+'" '+(chosen.includes(i)&&chosen.indexOf(i)<4?'checked':'')+'>'+dot(palette[kind][i])+'<span>'+entityLabel(kind,name)+'</span><small>'+(g.n?(costMode()?totalCost(g,true):metricText(g[R.metric],true)):'暂无记录')+'</small></label>').join('');
+ dialogue('对比'+(kind==='bot'?' Bot':labels[kind]),'<p>任选 2 至 4 个'+labels[kind]+'，对比当前时段内的用量和趋势。选择会同步到其他页面。</p><div class="pickbox" data-kind="'+kind+'"><label class="menuSearch">'+icon('search')+'<input type="search" placeholder="搜索'+searchLabel(kind)+'" aria-label="搜索'+labels[kind]+'"></label>'+options+'<p class="emptySearch" hidden>没有匹配的结果</p></div><button class="ctrl main" data-act="confirm">应用对比</button>');
  pickState()
 }
 function pickState(){
@@ -235,7 +243,7 @@ document.addEventListener('change',ev=>{if(ev.target.matches('.pickitem input'))
 document.addEventListener('input',ev=>{
  if(!ev.target.matches('.pickbox input[type=search]'))return;
  const q=ev.target.value.trim().toLowerCase();let hits=0;
- $$('.pickitem').forEach(e=>{e.hidden=!e.querySelector('span').textContent.toLowerCase().includes(q);if(!e.hidden)hits++});
+ $$('.pickitem').forEach(e=>{e.hidden=!matchesSearch(e,e.querySelector('span').textContent,q);if(!e.hidden)hits++});
  $('.pickbox .emptySearch').hidden=!!hits;$('.pickbox').scrollTop=0;
 });
 function confirmPicks(){
@@ -251,7 +259,7 @@ function selectedInfo(){
  for(const k of ['source','model','bot']){
   const data=R.by[k];
   const ids=selected(k);
-  if(st[k]==='multi')items.push('<button data-choose="'+k+'">'+icon('compare')+'<span>'+ids.map(i=>esc(sets[k][i])).join(' / ')+'</span></button>');
+  if(st[k]==='multi')items.push('<button data-choose="'+k+'">'+icon('compare')+'<span>'+ids.map(i=>entityLabel(k,sets[k][i])).join(' / ')+'</span></button>');
   if(ids.length>1&&st.view!==2){
    const idle=ids.filter(i=>!data[i].n).map(i=>esc(sets[k][i]));
    if(idle.length)note+='<div class="absent">'+icon('info')+'<span>当前筛选下没有记录的'+labels[k]+'有 '+idle.join('、')+'</span></div>';
@@ -565,7 +573,7 @@ function botName(key){
 function toolbar(){
  const view=st.view,all=st.source==='all',mod=st.model==='all',days=st.to-st.from+1;
  const ranges=rangesFor(anchorDay),match=st.preset??-1;
- const sel=(name,k,v,label,isActive)=>'<button class="ctrl '+(isActive?'active':'')+'" data-menu="'+name+'" aria-haspopup="true" title="'+esc(label)+'">'+icon(k)+'<span>'+esc(v)+'</span>'+icon('down','chev')+'</button>';
+ const sel=(name,k,v,label,isActive)=>'<button class="ctrl '+(isActive?'active':'')+'" data-menu="'+name+'" aria-haspopup="true" title="'+esc(label)+'">'+(name==='model'&&isActive&&st.model!=='multi'&&providerMark(v)||icon(k))+'<span>'+esc(v)+'</span>'+icon('down','chev')+'</button>';
  const pages=bots.enabled?[0,BOT_VIEW,3,1,2]:[0,3,1,2];
  $('#nav').innerHTML=pages.map(i=>{let [ico,name]=NAV[i];return '<button data-nav="'+i+'" '+(view===i?'aria-current="page"':'')+'>'+icon(ico)+name+'</button>'}).join('');
  presentState();
@@ -594,7 +602,7 @@ function speedReport(estimated=!R.a.speed.n&&!!R.a.speed.estimatedN){
  const ranked=R.by.model.map((g,i)=>({i,n:count(g.speed),v:rate(g.speed),speed:g.speed}))
   .filter(k=>k.n).sort((a,b)=>b.v-a.v||b.n-a.n);
  const rows=ranked.map(k=>'<button class="speedRow" data-drill="model,'+k.i+'" title="查看 '+esc(models[k.i])+' 的请求">'+
-  '<span>'+dot(palette.model[k.i])+esc(models[k.i])+'</span><i><i style="width:'+100*k.v/ranked[0].v+'%;background:'+palette.model[k.i]+'"></i></i>'+
+  '<span>'+modelLabel(models[k.i])+'</span><i><i style="width:'+100*k.v/ranked[0].v+'%;background:'+palette.model[k.i]+'"></i></i>'+
   '<small>'+full(k.n)+' 次</small><b>'+esc(speedText(k.speed,estimated))+'</b>'+icon('next')+'</button>').join('');
  const peak=Math.max(0,...R.bins.map(b=>rate(b.speed)||0));
  const bars=R.bins.map((b,i)=>{
@@ -736,14 +744,14 @@ const distributionLabel=()=>R.kind==='model'&&R.period==='month'?'按月查看':
 function charts(){
  let cap=(R.kind==='bot'?'Bot ':labels[R.kind])+'分布 <small class="shareBasis">'+(costMode()?'费用':st.metric?'请求':'Token')+' 占比</small>',group=R.kind==='bot'?'个分组':'个'+(R.kind==='route'?'途径':labels[R.kind]);
  const title=R.period==='fixed'?(costMode()?'费用趋势':'用量趋势'):(R.period==='month'?'每月':'每周')+(costMode()?'费用':st.metric?'请求':'用量');
- return '<div class="split'+(manyModels()?' manyModels':'')+'"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+esc(k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">'+distributionLabel()+' '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
+ return '<div class="split'+(manyModels()?' manyModels':'')+'"><section class="panel trend"><div class="hd"><h2>'+title+'</h2><div class="group">'+switcher('metric',metrics,st.metric)+'<i class="sep"></i>'+switcher('mode',[['柱状图','bars'],['折线图','curve']],st.mode)+'</div></div><div class="legend">'+R.keys.map((k,j)=>'<button data-series="'+j+'" '+linkKey(k)+' title="查看'+esc(k.name)+'">'+dot(k.c)+'<span>'+entityLabel(R.kind,k.name)+'</span></button>').join('')+'</div><div class="plot" id="plot"></div></section><section class="panel share"><div class="hd"><h2>'+cap+'</h2><button class="textbtn" data-act="distribution">'+distributionLabel()+' '+icon('next')+'</button></div>'+(R.a.n?donut(group)+'<div class="ranking">'+R.keys.map((k,j)=>rank(k,j)).join('')+'</div>':none())+'</section></div>';
 }
 function rank(k,j){
  const g=k.g;
  const value=costMode()?totalCost(g,true):st.metric===1?full(k.v):short(k.v);
  const pctLabel=costMode()&&!g.priced?'—':pct(k.v,R.a[R.metric]);
  const title=esc(k.name)+' · '+full(g.t)+' Token · '+full(g.n)+' 次请求 · '+totalCost(g)+' · '+costSub(g);
- return '<button '+(j===undefined?'':'data-series="'+j+'" ')+'class="rank '+(!costMode()?'showPrice':'')+'" '+linkKey(k)+' title="'+title+'">'+dot(k.c)+'<span class="who">'+esc(k.name)+'</span><span class="num">'+value+'</span>'+(!costMode()?'<span class="inlineCost">'+totalCost(g,true)+'</span>':'')+'<span class="pct">'+pctLabel+'</span></button>';
+ return '<button '+(j===undefined?'':'data-series="'+j+'" ')+'class="rank '+(!costMode()?'showPrice':'')+'" '+linkKey(k)+' title="'+title+'">'+dot(k.c)+'<span class="who">'+entityLabel(R.kind,k.name)+'</span><span class="num">'+value+'</span>'+(!costMode()?'<span class="inlineCost">'+totalCost(g,true)+'</span>':'')+'<span class="pct">'+pctLabel+'</span></button>';
 }
 function priceAt(b,k){
  const counted=k.i===-1?b.count-R.keys.slice(0,3).reduce((n,j)=>n+(b.counts[j.name]||0),0):b.counts[k.name]||0;
@@ -902,9 +910,11 @@ function comparison(){
  const main=R.a[R.metric];
  const rows=ordered.map(k=>{
   const g=k.g,id=R.kind+','+k.i;
-  const item=R.kind==='source'?sourceHTML(k.i):'<span class="srcLabel">'+esc(k.name)+'</span>';
+  const provider=isModel?providerName(k.name):'';
+  const item=R.kind==='source'?sourceHTML(k.i):'<span class="srcLabel">'+esc(k.name)+'</span>'+
+   (provider?'<small class="agentSub">'+provider+'</small>':'');
   const volume=(t)=>'<td title="'+full(g[t])+(t==='n'?' 次':' Token')+'"><strong>'+(t==='n'?full(g[t]):short(g[t]))+'</strong>'+(t===R.metric?'<small class="ratio">'+pct(g[t],main)+'</small>':'')+'</td>';
-  return '<tr><td class="left"><button class="byName" data-group="'+id+'" title="筛选 '+esc(k.name)+'">'+dot(k.c)+'<span>'+item+'</span></button></td><td>'+spark(k)+'</td>'+volume('t')+volume('n')+costCell(g)+'<td>'+full(Math.round(g.t/g.n))+'</td><td>'+pct(g.c,g.i+g.c+g.w,2)+'</td><td title="'+full(g.fc)+' 次计时">'+elapsed(g.f/g.fc)+'</td>'+speedCell(g.speed)+'<td title="'+full(g.o)+'">'+short(g.o)+'</td><td class="'+(g.fail?'hasFail':'')+'">'+full(g.fail)+'</td><td><div class="actions"><button class="expand" aria-expanded="false" data-expand>更多指标 '+icon('down')+'</button><button data-cross="'+id+'">'+(isModel?'看来源':'看模型')+'</button><button data-drill="'+id+'">明细 '+icon('next')+'</button></div></td></tr>';
+  return '<tr><td class="left"><button class="byName" data-group="'+id+'" title="筛选 '+esc(k.name)+'">'+(provider?providerMark(k.name):dot(k.c))+'<span>'+item+'</span></button></td><td>'+spark(k)+'</td>'+volume('t')+volume('n')+costCell(g)+'<td>'+full(Math.round(g.t/g.n))+'</td><td>'+pct(g.c,g.i+g.c+g.w,2)+'</td><td title="'+full(g.fc)+' 次计时">'+elapsed(g.f/g.fc)+'</td>'+speedCell(g.speed)+'<td title="'+full(g.o)+'">'+short(g.o)+'</td><td class="'+(g.fail?'hasFail':'')+'">'+full(g.fail)+'</td><td><div class="actions"><button class="expand" aria-expanded="false" data-expand>更多指标 '+icon('down')+'</button><button data-cross="'+id+'">'+(isModel?'看来源':'看模型')+'</button><button data-drill="'+id+'">明细 '+icon('next')+'</button></div></td></tr>';
  }).join('');
  const title=isBot?'Bot 排行':labels[R.kind]+'用量';
  const tabs=isModel||isBot?'':switcher('split',[['来源'],['Agent'],['记录方式']],st.split);
@@ -1000,7 +1010,7 @@ function rowHTML(){
   let [s,m,,state]=dim(r);
   const slot=bots.byDim[D[r]],label=esc(bots.names[slot]);
   const botCell=bots.enabled?'<td class="left">'+dot(palette.bot[slot])+'<span class="srcLabel" title="'+label+'">'+label+'</span></td>':'';
-  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="展开请求">'+stamp(T[r])+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+dot(modelColors[m])+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td>'+speedCell(requestSpeed(r))+'<td><span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span></td></tr>';
+  return '<tr data-open="'+r+'"><td class="left"><button data-open="'+r+'" title="展开请求">'+stamp(T[r])+'</button></td>'+botCell+'<td class="left">'+sourceHTML(s)+'</td><td class="left">'+(providerMark(m)||dot(modelColors[m]))+esc(m)+'</td><td><strong>'+full(tok(r))+'</strong></td><td class="costCell">'+precisePrice(P[r])+'</td><td>'+full(I[r])+'</td><td>'+full(C[r]+W[r])+'</td><td>'+full(O[r])+'</td><td>'+elapsed(F[r])+'</td><td>'+elapsed(L[r])+'</td>'+speedCell(requestSpeed(r))+'<td><span class="'+(state==='失败'?'fail':state==='取消'?'muted':'normal')+'">'+esc(state)+'</span></td></tr>';
  }).join('')
 }
 function pager(){
@@ -1014,8 +1024,8 @@ function dialogue(title,body){
 }
 function request(r){
  let [s,m,e,status,route]=dim(r),speed=requestSpeed(r);
- const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],...(bots.enabled?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),['时间',date(T[r])+' '+stamp(T[r]).slice(6)],['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],['请求状态',status],['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)],['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])],['输出速度',rateLabel(speed)+(speedBasis(speed)?' · '+speedBasis(speed):'')]];
- dialogue('请求详情','<div class="infobox"><b>'+full(tok(r))+' Token</b></div>'+pairs.map(([k,v])=>'<div class="row"><span>'+k+'</span><b>'+esc(v)+'</b></div>').join('')+'<button class="ctrl main" data-pair="'+s+','+modelIDs[m]+'">筛选同来源和模型的请求</button>')
+ const pairs=[['预估费用',precisePrice(P[r])+(origins[r]?' · '+SWE_SOURCE[origins[r]]:'')],['Agent',H.agents[s]],...(bots.enabled?[['Bot',bots.names[bots.byDim[D[r]]]]]:[]),['时间',date(T[r])+' '+stamp(T[r]).slice(6)],['来源',H.sources[s]+' · '+route],['模型',m+(e?' · '+e:'')],...(providerName(m)?[['模型厂商',providerName(m)]]:[]),['请求状态',status],['新输入',full(I[r])],['缓存读取',full(C[r])],['缓存写入',full(W[r])],['输出',full(O[r])],['缓存命中率',pct(C[r],C[r]+W[r]+I[r],2)],['首字耗时 / 总耗时',elapsed(F[r])+' / '+elapsed(L[r])],['输出速度',rateLabel(speed)+(speedBasis(speed)?' · '+speedBasis(speed):'')]];
+ dialogue('请求详情','<div class="infobox"><b>'+full(tok(r))+' Token</b></div>'+pairs.map(([k,v])=>'<div class="row"><span>'+k+'</span><b>'+(k==='模型厂商'?providerMark(m):'')+esc(v)+'</b></div>').join('')+'<button class="ctrl main" data-pair="'+s+','+modelIDs[m]+'">筛选同来源和模型的请求</button>')
 }
 function info(){
  const additional=H.orca?'本次另合并了 '+H.orca+' 个 Orca 托管的 Devin 会话库，按账号编号末六位区分。Devin Local 是默认目录，可能包含使用系统登录的 Orca 会话。':'';
@@ -1025,6 +1035,7 @@ function info(){
   '<h3>如何更新？</h3><p>'+source+'</p>'+
   '<h3>如何计算输出速度？</h3><p>'+rateNote+'点击概览中的「输出速度」查看两个口径的分时变化和模型排行。</p>'+
   '<h3>如何查看 Bot 用量？</h3><p>检测到 Orca Bot 后可按 Bot 筛选或对比。每次请求最多归入一个 Bot。普通会话和无法可靠归属的请求计入「未归属」，选择「仅看 Bot」可排除这部分。Agent 表示发起调用的工具。</p>'+
+  '<h3>图标代表谁？</h3><p>模型旁的图标表示按型号识别的模型厂商。悬停可看厂商名，也可在模型列表搜索厂商。来源列记录发起调用的工具或账号，实际计费渠道可能不同。无法确认厂商时保留原名。</p>'+
   '<h3>如何查看同一模型的不同来源？</h3><p>在「模型对比」点「看来源」。来源可区分工具、目录或可识别的账号。切换到 Agent 可合并同一工具的多个来源。'+legacy+'</p>'+
   '<h3>怎样计算？</h3><p>Token 总量 = 新输入 + 缓存读取 + 缓存写入 + 输出。命中率按缓存读取占全部输入的比例计算。耗时仅统计有计时的请求。K、M、B 分别表示千、百万、十亿。包含有记录的失败和取消。预估费用按逐次美元价格汇总，缺价时优先使用自定义单价。Devin 本地标准版 SWE-2.1 默认按官方标准价折算，可在费用明细里切换。其余未计价部分不计入。实际扣费和剩余额度以服务商账单为准。</p>'+
   '<h3>隐私</h3><p>离线处理，导出范围与当前筛选一致。采集程序在本机运行，不修改账号配置，不上传用量。导出的 CSV 可能包含 Bot 名称和账号标识末六位，分享前请检查。</p>')
@@ -1033,7 +1044,7 @@ function info(){
 document.addEventListener('input',ev=>{
  if(!ev.target.matches('#popover .menuSearch input'))return;
  const q=ev.target.value.trim().toLowerCase();let hits=0;
- $$('#popover button').forEach(b=>{b.hidden=!b.textContent.toLowerCase().includes(q);if(!b.hidden)hits++});
+ $$('#popover button').forEach(b=>{b.hidden=!matchesSearch(b,b.textContent,q);if(!b.hidden)hits++});
  $$('#popover .hr,#popover .menu-title').forEach(x=>x.hidden=!!q);
  $('#popover .emptySearch').hidden=!!hits;$('#popover').scrollTop=0;
 });
@@ -1063,7 +1074,7 @@ function distribution(){
    const value=binLabel(b,k);
    const share=value==='未计价'?'—':pct(binValue(b,k),b.total);
    return '<button class="rank" data-drill="model,'+k.i+'" data-period="'+select.value+'">'+dot(k.c)+
-    '<span class="who">'+esc(k.name)+'</span><span class="num">'+value+'</span><span class="pct">'+share+'</span></button>';
+    '<span class="who">'+entityLabel(R.kind,k.name)+'</span><span class="num">'+value+'</span><span class="pct">'+share+'</span></button>';
   }).join('');
   rows.scrollTop=0;
  }
@@ -1074,8 +1085,8 @@ function hidePop(){$('#popover').innerHTML='';$$('[data-menu][aria-expanded=true
 function menu(el){
  const k=el.dataset.menu,open=el.getAttribute('aria-expanded')==='true';
  hidePop();if(open)return;el.setAttribute('aria-expanded','true');
- const item=(v,name,c,sub='')=>'<button data-'+k+'="'+v+'" class="'+active(st[k]===String(v))+'" title="'+esc(name)+'">'+(c?dot(c):'')+'<span>'+esc(name)+'</span>'+(sub?'<small>'+esc(sub)+'</small>':'')+(st[k]===String(v)?icon('check'):'')+'</button>';
- let html=k!=='status'&&sets[k].length>6?'<label class="menuSearch">'+icon('search')+'<input type="search" autocomplete="off" aria-label="搜索" placeholder="搜索'+(k==='source'?'来源或 Agent':labels[k])+'"></label>':'';
+ const item=(v,name,c,sub='')=>'<button data-'+k+'="'+v+'" class="'+active(st[k]===String(v))+'" title="'+esc(name)+'">'+(c?(k==='model'&&providerMark(name)||dot(c)):'')+'<span>'+esc(name)+'</span>'+(sub?'<small>'+esc(sub)+'</small>':'')+(st[k]===String(v)?icon('check'):'')+'</button>';
+ let html=k!=='status'&&sets[k].length>(k==='model'?1:6)?'<label class="menuSearch">'+icon('search')+'<input type="search" autocomplete="off" aria-label="搜索" placeholder="搜索'+searchLabel(k)+'"></label>':'';
  html+=item('all',k==='status'?'全部状态':k==='bot'?'全部 Bot（含未归属）':'全部'+labels[k]);
  if(k!=='status'&&sets[k].length>1)html+='<button data-choose="'+k+'" class="multiBtn">'+icon('compare')+(st[k]==='multi'?'编辑对比':'多选对比')+'</button>';
  if(k==='bot'){
@@ -1093,7 +1104,7 @@ function menu(el){
  }else if(k==='status')html+=['正常','失败','取消'].map(v=>item(v,v)).join('');
  else{
   const valid=new Set(H.dims.filter((d,i)=>botOK(i)&&sourceOK(d[0])&&routeOK(d[4])).map(d=>d[1]));
-  html+=models.map((m,i)=>valid.has(m)?item(i,m,modelColors[m]):'').join('')
+  html+=models.map((m,i)=>valid.has(m)?item(i,m,modelColors[m],providerName(m)):'').join('')
  }
  html+='<div class="emptySearch" hidden>没有匹配的结果</div>';
 
@@ -1156,7 +1167,7 @@ function tipFor(el,x,y){
   const active=R.kind==='model'?modelsInBin(R.keys,b.values):R.keys;
   const limit=R.kind==='model'?Math.min(18,Math.max(2,Math.floor((innerHeight-170)/25))):active.length;
   const more=active.length>limit?'<div class="tipMore">还有 '+(active.length-limit)+' 个模型，点击「'+distributionLabel()+'」</div>':'';
-  const rows=active.slice(0,limit).map(k=>'<div class="row">'+dot(k.c)+'<span>'+esc(k.name)+'</span><b>'+binLabel(b,k)+'</b></div>').join('');
+  const rows=active.slice(0,limit).map(k=>'<div class="row">'+dot(k.c)+'<span>'+entityLabel(R.kind,k.name)+'</span><b>'+binLabel(b,k)+'</b></div>').join('');
   tooltip('<div class="tt">'+time+'</div><div class="big">'+binTotal(b)+'</div>'+rateTip(b.speed)+rows+more,x,y,b)
  }else if(d.help){
   tooltip(d.help.split('｜').map(s=>'<div>'+esc(s)+'</div>').join(''),x,y)
@@ -1169,7 +1180,7 @@ function tipFor(el,x,y){
    '<div class="big">'+dayValue(g,t)+'</div>'+rateTip(g.speed)+detail,x,y);
  }else if(d.cell){
   let [j,i]=d.cell.split(',').map(Number);tooltip('<div class="tt">'+heatName(j)+' · '+pad(i)+':00 – '+pad(i+1)+':00</div><div class="big">'+heatText(j,i)+'</div>',x,y)
- }else if(d.slice!==undefined){let k=R.keys[d.slice];tooltip('<div class="tt">'+esc(k.name)+'</div><div class="big">'+(costMode()?totalCost(k.g):metricText(k.v))+'</div>'+pct(k.v,R.a[R.metric],2),x,y)}
+ }else if(d.slice!==undefined){let k=R.keys[d.slice];tooltip('<div class="tt">'+entityLabel(R.kind,k.name)+'</div><div class="big">'+(costMode()?totalCost(k.g):metricText(k.v))+'</div>'+pct(k.v,R.a[R.metric],2),x,y)}
 }
 // Highlight the same series in the chart, legend and distribution together.
 function highlightSeries(node){

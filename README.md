@@ -19,6 +19,7 @@ Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude 
 
 - **状态栏**显示今天的 Token 总量和预估费用。悬停查看输出速度，点击打开侧栏查看用量高峰和模型排行。
 - **完整看板**默认显示今天，每 5 分钟刷新。点选图表中的某个时段，可查看对应请求，按 Bot、来源和模型筛选后导出 CSV。
+- **模型图标**表示开发该模型的厂商。悬停查看厂商名，或打开「全部模型」搜索厂商，例如输入 `OpenAI` 查找 GPT 和 Codex 型号。图例旁的色条与图表中的型号对应。
 - **主题**默认跟随 Orca。右上角可切换浅色或深色，侧栏和其他看板标签页同步更新。
 
 <details>
@@ -70,11 +71,11 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 </details>
 
-### 升级到 v2.4
+### 升级到 v2.5
 
 已安装的用户请在 **设置 → 插件** 中检查更新。通过 GitHub 安装的用户也可运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
 
-v2.4 直接使用本地记录中已有的输出 Token 和计时信息计算速度。已有快照也能查看，无需重新授权或额外采集。
+v2.5 在看板和侧栏加入模型厂商图标。图标取自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，随插件离线提供。厂商按模型名识别，与调用工具、账号和实际计费渠道分开显示。例如，在 Devin 里使用 Claude 时，模型厂商显示 Anthropic，来源仍为 Devin。无法确认的型号保留原名。无需重新授权或额外采集。
 
 v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Magpie 兼容模式。插件设置只保留「自动刷新」和「今日状态栏」。
 

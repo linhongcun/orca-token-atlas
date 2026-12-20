@@ -185,6 +185,11 @@ details+details { border-top:1px solid var(--hairline) }
 summary { list-style:none; cursor:pointer }
 summary::-webkit-details-marker { display:none }
 .line { gap: 6px }
+.line .brandLogo { display:flex; flex:none; align-items:center; color:var(--ink) }
+.line .providerMark { width:16px; height:16px; stroke:none }
+.providerMark[data-provider="Alibaba"] { color:#7960e8 }
+.providerMark[data-provider="Meta"] { color:#3886fa }
+.providerMark[data-provider="MiniMax"] { color:#fa507e }
 .line b { font-size: 12.5px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; min-width:0; font-weight:590 }
 .line .money { font-size: 12px; color:var(--positive); white-space:nowrap; margin-left:auto; font-weight:590 }
 .money.missing { font-weight: 450; color:var(--faint) }

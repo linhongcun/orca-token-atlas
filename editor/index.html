@@ -681,6 +681,29 @@ dialog:has(.speedReport){width:min(565px,94%)}
 .speedPeriod{min-height:36px}
 .speedRow b{min-width:46px}
 }
+.brandLogo{display:inline-flex;flex:none;vertical-align:-.21em;align-items:center;justify-content:center;color:var(--txt);margin-right:6px;font-style:normal;line-height:1}
+.providerMark{width:var(--brand-size,16px);height:var(--brand-size,16px);flex:none;stroke:none}
+.providerMark[data-provider="Alibaba"]{color:#7960e8}
+.providerMark[data-provider="Meta"]{color:#3886fa}
+.providerMark[data-provider="MiniMax"]{color:#fa507e}
+.legend .brandLogo,#tip .brandLogo{--brand-size:14px;margin-right:5px}
+.legend button:has(.brandLogo){gap:5px}
+.legend button:has(.brandLogo) .dot,.rank:has(.brandLogo) .dot,#tip .row:has(.brandLogo) .dot{width:5px;height:13px;border-radius:2px}
+.legend .dimmed .brandLogo,.rank.dimmed .brandLogo{opacity:.55}
+.rank:has(.brandLogo) .dot{justify-self:center}
+.rank .who:has(.brandLogo){white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.byName .brandLogo{--brand-size:19px}
+#popover .brandLogo,.ctrl>.brandLogo{margin:0}
+.speedRow .brandLogo{margin-right:7px}
+.pickitem:has(.brandLogo) .dot{height:14px;width:5px}
+.costLine:has(.brandLogo)>.dot{height:16px;width:5px}
+.speedRow span:has(.brandLogo){white-space:normal;overflow-wrap:anywhere}
+@media(max-width:580px){
+ .legend button:has(.brandLogo){max-width:49%}
+ .byName .brandLogo{--brand-size:15px;margin-right:3px}
+ .legend .brandLogo{--brand-size:13px;margin-right:4px}
+ .rank .who .brandLogo{--brand-size:14px;margin-right:4px}
+}
 </style>
 </head>
 <body>

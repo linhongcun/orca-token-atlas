@@ -1,3 +1,5 @@
+import {providerName,providerMark} from '../editor/providers.js';
+
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value };
 const root = document.documentElement;
@@ -244,6 +246,8 @@ function row(g,total,tint) {
   const price=el('span','money'+(!g.priced?' missing':''),estimate(g));
   const chevron=svg('svg',{class:'chev',viewBox:'0 0 16 16','aria-hidden':'true'});
   chevron.append(svg('path',{d:'M2 5l6 6 6-6'}));
+  const provider=kind==='models'?providerName(g.name):'';
+  if(provider)line.insertAdjacentHTML('afterbegin',providerMark(g.name));
   line.append(name,price,chevron);
   const track=el('span','track'),progress=el('i');
   const value=g[by],all=total[by];
@@ -257,7 +261,7 @@ function row(g,total,tint) {
   meta.title=by==='usd'?'占已计价费用的比例':'占 Token 总量的比例';
   summary.append(line,track,meta);
   const note=el('div','row-details');
-  note.append(el('b','',g.name));
+  note.append(el('b','',g.name+(provider?' · '+provider:'')));
   if(g.id==='')note.append(el('p','','包含非 Bot 调用和缺少可靠 Bot 关联的请求，均计入总量。'));
   if(g.n)note.append(el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
     el('p','',[speed,g.speedHint].filter(Boolean).join(' · ')),
