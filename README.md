@@ -218,6 +218,8 @@ SWE-2.1 默认按每百万新输入 **$2**、输出 **$10**、缓存读取 **$0.
 
 内置价表采用公开 API 标准价估算模型价值，所有历史请求使用同一版价表。支持的 GPT 模型按单次总输入（含缓存）是否超过 272,000 Token 切换长上下文价格，缓存写入采用短期费率。DeepSeek Flash 统一按峰时价估算。订阅减免、折扣、不同的缓存时长及工具附加费可能影响实际账单。无法可靠计价的请求单列为「未计价」，可点击模型旁的「设置单价」自行补充。
 
+Gemini 4 Helium 和 Gemini Helium 按 [Google Gemini API 标准价](https://aistudio.google.com/docs/pricing#gemini-helium) 折算（2026-12-20 核对）。每百万 Token 的新输入为 **$1.50**，输出（含思考）为 **$7.50**，隐式缓存读取为 **$0.075**。已有快照会自动重算。记录中如有单独的缓存写入量且没有可用报价，仍显示未计价。
+
 具体单价可查 [pricing.js](editor/pricing.js)，参考 [OpenAI](https://developers.openai.com/api/docs/pricing)、[Google](https://ai.google.dev/gemini-api/docs/pricing)、[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)、[DeepSeek](https://api-docs.deepseek.com/quick_start/pricing) 和 [Grok](https://docs.x.ai/developers/models/grok-4.5) 的公开价格。
 
 SWE 单价来自 [Devin 模型文档](https://docs.devin.ai/desktop/models)，于 2026-12-18 核对。规则保存在代码中，优惠期按美国太平洋时间判断。插件不会查询你的套餐或账单。

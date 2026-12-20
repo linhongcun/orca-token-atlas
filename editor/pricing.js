@@ -10,6 +10,9 @@ export const SWE_SOURCE=['','自定义单价','SWE-2.1 标准价折算','SWE-2.1
 // exact local model names only. Explicit provider quotes take precedence.
 const astra=[8,40,.4,10,272000], sol=[2,10,.1,2.5,272000];
 const opus=[5,25,.5,6.25], sonnet=[3,15,.3,3.75];
+// Antigravity labels it Gemini 4 Helium. The collector renders the API ID
+// gemini-helium as "Gemini helium". Keep snapshot and custom-rate keys intact.
+const helium=[1.5,7.5,.075,null];
 export const standardRates=new Map([
   ['GPT-6.3 Astra',astra],['GPT-6.2 Astra',astra],['GPT-6.2 Sol',sol],['GPT-6.1 Sol',sol],
   ['GPT-6 Astra',[10,50,1,12.5,272000]],['GPT-6.1 Terra',[1,5,.05,1.25,272000]],
@@ -18,6 +21,7 @@ export const standardRates=new Map([
   ['GPT-5.4',[2.5,15,.25,null,272000]],
   ['grok-4.5',[2,6,.3,null]],['SWE-2',[3,15,.3,null]],['SWE-2 Flash',[.1,.5,.01,.125]],
   ['deepseek-flash',[.3,1.2,.006,null]],['deepseek-v4-flash',[.3,1.2,.006,null]],
+  ['Gemini 4 Helium',helium],['Gemini Helium',helium],['Gemini helium',helium],
   ['Gemini 4 Neon',[3,15,.15,null]],['Gemini 4 Carbon',[4,20,.2,null]],
   ['Claude Fable 5.2',[8,40,.2,10]],['Claude Opus 5.5',[4,20,.2,5]],
   ['Claude Sonnet 5.5',[2,10,.1,2.5]],['Claude Sonnet 5',[2,10,.2,2.5]],
@@ -69,8 +73,10 @@ export function quoteRows(header,columns,rates,mode='list'){
       if(write[i]&&d==null)continue;
       // The daily token sum provides no individual context lengths.
       const long=!daily&&limit&&input[i]+read[i]+write[i]>limit;
-      const prompt=input[i]*a+read[i]*c+write[i]*d;
-      values[i]=Math.round((prompt*(long?2:1)+output[i]*b*(long?1.5:1))*100);
+      // Scale each rate first so Helium cache reads cost exactly 7.5 units
+      // per token, then round the whole request once.
+      const prompt=input[i]*(a*100)+read[i]*(c*100)+write[i]*(d*100);
+      values[i]=Math.round(prompt*(long?2:1)+output[i]*(b*100)*(long?1.5:1));
       origins[i]=long?9:peak?10:8;
       continue;
     }

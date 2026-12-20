@@ -58,3 +58,25 @@ test('Local price cards distinguish listed, long context, custom, missing and re
  assert.equal(changed.values[4],0)
  assert.equal(quoteRows({...header,native:undefined},columns,new Map()).values[0],NO_PRICE)
 })
+
+test('Helium uses the Standard API rate for Antigravity and API snapshot labels',()=>{
+ const names=['Gemini 4 Helium','Gemini helium','Gemini Helium','Gemini 4 Helium Fast']
+ const rows=[
+  [0,0,1e6,1e6,1e6,0,0,0,0,UNQUOTED],
+  [0,1,0,0,3,0,0,0,0,UNQUOTED],
+  [0,2,5,2,2,0,0,0,0,UNQUOTED],
+  [0,0,5,2,2,1,0,0,0,UNQUOTED],
+  [0,3,5,2,2,0,0,0,0,UNQUOTED],
+  [0,0,5,2,2,0,0,0,0,0],
+  [0,0,5,2,2,0,0,0,0,123]
+ ]
+ const h={n:rows.length,native:['agy'],agents:['Antigravity CLI'],dims:names.map(m=>[0,m,'','正常','本地会话'])}
+ const c=rows[0].map((_,i)=>Uint32Array.from(rows,r=>r[i]))
+ const q=quoteRows(h,c,new Map())
+ assert.deepEqual([...q.values],[907500000,23,2265,NO_PRICE,NO_PRICE,0,12300])
+ assert.deepEqual([...q.origins],[8,8,8,0,0,0,0])
+ const custom=quoteRows(h,c,new Map([[names[0],[1e6,0,0,0]]]))
+ assert.equal(custom.values[0],PRICE_UNIT)
+ assert.equal(custom.values[5],0)
+ assert.equal(custom.values[6],12300)
+})
