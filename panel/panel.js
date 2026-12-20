@@ -55,8 +55,11 @@ function short(n) {
   const value = +(n / 1000**scale).toFixed(2);
   return value >= 1000 && scale<4 ? '1'+' KMBT'[scale+1] : value+' KMBT'[scale];
 }
+const onlyRequests=g=>g.only>0 && g.only===g.n;
+const tokenText=(g,full=false)=>onlyRequests(g)?'—':(full?format.format(g.tokens):short(g.tokens))+(g.only?'+':'');
+const cursorNote=g=>'Cursor '+format.format(g.only)+' 条请求'+(g.onlySessions?' · '+format.format(g.onlySessions)+' 个会话':'');
 function estimate(g) {
-  if (!g.n) return '—';
+  if (!g.n || onlyRequests(g)) return '—';
   if (!g.priced) return '未计价';
   const v = g.usd;
   return (v>=10000 ? '$'+short(v) : amount(v)) + (g.priced<g.n?'+':'');
@@ -64,6 +67,7 @@ function estimate(g) {
 function coverage(g) {
   const missing = g.n - g.priced;
   if (!g.n) return '此时段没有请求';
+  if (onlyRequests(g)) return cursorNote(g);
   if (missing) return format.format(missing)+' 次未计价'+(g.priced?'，仅含已计价费用':'');
   return '全部请求已计价'+(g.manual?' · 自定义 '+format.format(g.manual)+' 次':'');
 }
@@ -103,6 +107,7 @@ function status(s,now) {
   if(!missing && s.at && !s.uncovered && start<s.begin) notices.push('当前快照从 '+date(s.begin)+' 开始，仅显示已采集的部分。');
   if(!missing && s.at && !s.uncovered && dayStart(s.at)+86400<end) notices.push('所选日期尚未全部采集。');
   if(!missing&&s.total?.daily)notices.push('含 CC Switch 日汇总 '+format.format(s.total.daily)+' 次，不含具体时刻、会话、Bot 或速度。');
+  if(!missing&&s.total?.only)notices.push((onlyRequests(s.total)?'Cursor 仅记录用户请求':'含 '+cursorNote(s.total))+'，缺少 Token、费用和计时。');
   for(const warning of s.warnings||[]) if(warning) notices.push(warning);
   const time = !missing && s.at && (dayStart(now)===dayStart(s.at)?'':date(s.at)+' ')+hm(s.at);
   const progress = s.scanDays===365?'核对近一年':s.scanDays===30?'核对 30 天':s.scanDays===1?'更新今天':'刷新中';
@@ -128,8 +133,8 @@ function sweNote(g) {
 }
 function totals(g) {
   const money=estimate(g);
-  text('tokens',short(g.tokens));
-  $('tokens').title=format.format(g.tokens)+' Token';
+  text('tokens',tokenText(g));
+  $('tokens').title=onlyRequests(g)?'暂无 Token 数据':tokenText(g,true)+' Token'+(g.only?'，不含 Cursor':'');
   text('cost',money);
   $('cost').style.setProperty('--value-fit',Math.min(19.7,160/money.length)+'cqw');
   $('cost').title=g.priced?exact(g.usd)+' · '+coverage(g):coverage(g);
@@ -145,7 +150,7 @@ function totals(g) {
   badge.append(svg('circle',{cx:10,cy:10,r:8}),svg('path',{d:missing||!g.n?'M10 6v5M10 14h.01':'M6 10l3 3 5-6'}));
   $('coverage').replaceChildren(badge,document.createTextNode(coverage(g)));
   $('coverage').dataset.tone=missing?'warn':'';
-  $('coverage').title='已计价 '+format.format(g.priced)+' / '+format.format(g.n)+' 次，实际扣费以账单为准。';
+  $('coverage').title=onlyRequests(g)?'仅统计 Cursor 用户请求，无法估算费用。':'已计价 '+format.format(g.priced)+' / '+format.format(g.n)+' 次，实际扣费以账单为准。';
   $('valuation').hidden=!g.swe;
   if(g.swe) {
     text('sweBasis','SWE-2.1 · '+sweBasis());
@@ -182,11 +187,14 @@ function point(i,defaultPoint=false) {
   const prefix=defaultPoint && v?'峰值 ':'';
   const time=intervalLabel(i);
   const missing=chart.unknown[i]?(chart.months?'无记录':'未采集'):'';
-  text('point',prefix+time+' · '+(missing||short(v)));
+  const partial=!chart.requests && chart.only?.[i];
+  const value=partial?(v?short(v)+'+':'—'):short(v);
+  text('point',prefix+time+' · '+(missing||value)+(partial?' · Cursor '+format.format(partial)+' 次':''));
   plot.setAttribute('aria-valuenow',i);
   const month=chart.months?.[i];
   const period=month?fullDate(month.start)+' – '+fullDate(month.end-86400):time;
-  const full=period+' · '+(missing||format.format(v)+' Token');
+  const full=period+' · '+(missing||(chart.requests?format.format(v)+' 次请求':
+    (partial&&!v?'—':format.format(v))+' Token'+(partial?'，另有 '+format.format(partial)+' 条 Cursor 请求无 Token 数据':'')));
   plot.setAttribute('aria-valuetext',full);
   $('point').title=full;
 }
@@ -194,14 +202,18 @@ function trend(s,now) {
   const hourly=periods[range]===1&&!s.total.daily;
   const [start,end]=boundaries(now);
   const months=range==='365d'?monthBuckets(start,s.days):null;
-  const values=months?months.map(m=>m.total):hourly?s.hours:s.days;
+  const requests=onlyRequests(s.total);
+  const only=!s.total.only?null:months?monthBuckets(start,s.onlyDays).map(m=>m.total):hourly?s.onlyHours:s.onlyDays;
+  const values=requests?only:months?months.map(m=>m.total):hourly?s.hours:s.days;
   const step=hourly?3600:86400;
   const max=Math.max(0,...values);
   const unknown=months?months.map(m=>m.end<=(s.earliest||s.begin)):
     values.map((v,i)=>start+i*step>s.at || start+(i+1)*step<=s.begin);
   const peak=Math.max(0,max?values.indexOf(max):unknown.indexOf(false));
-  chart={hourly,values,start,unknown,peak,index:peak,months};
+  chart={hourly,values,start,unknown,peak,index:peak,months,requests,only};
   const plot=$('plot');
+  text('trend-title',requests?'请求趋势':'Token 趋势');
+  plot.setAttribute('aria-label','用左右方向键查看各时段'+(requests?'请求数':' Token'));
   $('trendPeriod').hidden=!months;
   if(months)text('trendPeriod',fullDate(start)+' – '+fullDate(end-86400)+' · 按月汇总');
   $('earliest').hidden=!months || !s.earliest || dayStart(s.earliest)<=start;
@@ -236,7 +248,7 @@ plot.addEventListener('keydown',e=>{
   e.preventDefault();
   point(Math.max(0,Math.min(last,next)));
 });
-function row(g,total,tint) {
+function row(g,total,tint,metric) {
   const details=el('details');
   details.dataset.key=g.id??g.name;
   const summary=el('summary');
@@ -251,23 +263,25 @@ function row(g,total,tint) {
   if(provider)line.insertAdjacentHTML('afterbegin',providerMark(g.name));
   line.append(name,price,chevron);
   const track=el('span','track'),progress=el('i');
-  const value=g[by],all=total[by];
+  const value=g[metric],all=total[metric];
   const width=value && all ? Math.max(.65,Math.min(100,value/all*100)):0;
   progress.style.width=width+'%';
   progress.style.setProperty('--tint',tint);
   track.append(progress);
-  const pct=by==='usd' && !g.priced?'—':percent(value,all);
+  const unknown=(metric==='usd'&&!g.priced)||(metric==='tokens'&&onlyRequests(g));
+  const pct=unknown?'—':percent(value,all);
   const meta=el('span','meta');
-  meta.append(el('span','',short(g.tokens)+' Token · '+format.format(g.n)+' 次'),el('span','',pct));
-  meta.title=by==='usd'?'占已计价费用的比例':'占 Token 总量的比例';
+  meta.append(el('span','',tokenText(g)+' Token · '+format.format(g.n)+' 次'),el('span','',pct));
+  meta.title=metric==='n'?'占全部请求的比例':metric==='usd'?'占已计价费用的比例':'占已知 Token 总量的比例';
   summary.append(line,track,meta);
   const note=el('div','row-details');
   note.append(el('b','',g.name+(provider?' · '+provider:'')));
   if(g.id==='')note.append(el('p','','包含非 Bot 调用和缺少可靠 Bot 关联的请求，均计入总量。'));
-  if(g.n)note.append(el('p','',format.format(g.tokens)+' Token · 缓存命中 '+hit(g)),
+  if(g.only)note.append(el('p','',cursorNote(g)+'，缺少 Token、费用和计时。'));
+  if(!g.n)note.append(el('p','','所选时段没有归属到此 Bot 的请求。'));
+  else if(!onlyRequests(g))note.append(el('p','',tokenText(g,true)+' Token · 缓存命中 '+hit(g)),
     el('p','',[speed,g.speedHint].filter(Boolean).join(' · ')),
     el('p','',g.priced?'已计价 '+format.format(g.priced)+' 次 · '+exact(g.usd):'暂无可用价格'));
-  else note.append(el('p','','所选时段没有归属到此 Bot 的请求。'));
   if(g.standard)note.append(el('p','',format.format(g.standard)+' 次按内置价估算'));
   if(g.manual)note.append(el('p','',format.format(g.manual)+' 次按自定义单价估算'));
   if(g.swe)note.append(
@@ -275,11 +289,11 @@ function row(g,total,tint) {
     el('p','',sweNote(g)),
     el('p','','标准价按百万 Token 计算，新输入 $2、输出 $10、缓存读取 $0.20。')
   );
-  if(g.priced<g.n)note.append(el('p','',format.format(g.n-g.priced)+' 次未计价'));
+  if(!onlyRequests(g)&&g.priced<g.n)note.append(el('p','',format.format(g.n-g.priced)+' 次未计价'));
   details.append(summary,note);
   return details;
 }
-function botScope(order) {
+function botScope(order,metric) {
   const box=$('botScope');
   box.hidden=kind!=='bots';
   if(box.hidden)return;
@@ -295,25 +309,32 @@ function botScope(order) {
     if(g.n)active++;
     for(const k of ['n','priced','tokens','usd'])assigned[k]+=g[k];
   }
-  const money=by==='usd';
-  const value=money?estimate(assigned):short(assigned.tokens)+' Token';
-  const ratio=money&&!assigned.priced?'—':percent(assigned[by],snapshot.total[by]);
+  const money=metric==='usd';
+  const value=metric==='n'?format.format(assigned.n)+' 次请求':money?estimate(assigned):short(assigned.tokens)+' Token';
+  const ratio=money&&!assigned.priced?'—':percent(assigned[metric],snapshot.total[metric]);
   box.replaceChildren(el('span','',active+' / '+bots.length+' 个 Bot 有请求'),
     el('b','',value+(ratio==='—'?'':' · '+ratio)));
-  box.title='已归属 '+format.format(assigned.tokens)+' Token，'+(money?'占比按已计价费用计算。':'占比按全部用量计算。');
+  box.title=metric==='n'?'占比按全部请求计算。':'已归属 '+format.format(assigned.tokens)+' Token，'+(money?'占比按已计价费用计算。':'占比按已知用量计算。');
 }
 function ranking(keep=false) {
   const rows=$('rows');
   const expanded=keep?new Set([...rows.querySelectorAll('details[open]')].map(n=>n.dataset.key)):new Set();
   const order=(snapshot[kind]||[]).slice().sort((a,b)=>b.tokens-a.tokens || b.n-a.n);
-  botScope(order);
+  const only=onlyRequests(snapshot.total);
+  const metric=only?'n':by==='n'&&!snapshot.total.only?'tokens':by;
+  for(const button of document.querySelectorAll('[data-by]')){
+    button.hidden=button.dataset.by==='n'?!snapshot.total.only:only;
+    button.setAttribute('aria-pressed',String(button.dataset.by===metric));
+  }
+  botScope(order,metric);
   if(!order.length){rows.replaceChildren(el('p','placeholder','此时段没有请求'));return}
   const tints=new Map(order.map((g,i)=>[g,palette[i%palette.length]]));
-  if(by==='usd') order.sort((a,b)=>b.usd-a.usd || Number(Boolean(b.priced))-Number(Boolean(a.priced)));
+  if(metric==='n')order.sort((a,b)=>b.n-a.n);
+  if(metric==='usd')order.sort((a,b)=>b.usd-a.usd || Number(Boolean(b.priced))-Number(Boolean(a.priced)));
   // Keep the non-Bot remainder separate, even when it dominates the total.
   if(kind==='bots')order.sort((a,b)=>Number(!a.id)-Number(!b.id));
   rows.replaceChildren(...order.map(g=>{
-    const item=row(g,snapshot.total,g.id===''?'var(--series-5)':tints.get(g));
+    const item=row(g,snapshot.total,g.id===''?'var(--series-5)':tints.get(g),metric);
     item.open=expanded.has(item.dataset.key);
     return item;
   }));
@@ -398,7 +419,7 @@ function show(s) {
     $('waiting').replaceChildren(el('b','',label),el('span','',hint));
     return;
   }
-  const key=JSON.stringify([range,dayStart(now),s.at,s.earliest,s.sweMode,s.total,s.models,s.sources,s.bots,s.hours,s.days]);
+  const key=JSON.stringify([range,dayStart(now),s.at,s.earliest,s.sweMode,s.total,s.models,s.sources,s.bots,s.hours,s.days,s.onlyHours,s.onlyDays]);
   if(key===signature)return;
   totals(s.total);
   trend(s,now);

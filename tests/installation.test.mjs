@@ -15,7 +15,7 @@ test('The local reader rejects old cache names and invalid tool selections',asyn
   t.after(()=>rm(dir,{recursive:true,force:true}))
   const files=localFiles(dir)
   assert.equal(await files.load('native-31'),null)
-  for(const scope of ['all','magpie','orca','native','native-0','native-64','../native-1']){
+  for(const scope of ['all','magpie','orca','native','native-0','native-128','native-064','../native-1']){
     await assert.rejects(files.load(scope),/^Error: source$/)
     await assert.rejects(files.save(scope,Buffer.alloc(0)),/^Error: source$/)
     await assert.rejects(files.scan(scope,30,AbortSignal.abort()),/^Error: invalid$/)

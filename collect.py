@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_cache import index
 import orca_bots
 
-AGENTS = {'devin': 'Devin', 'codex': 'Codex', 'agy': 'Antigravity CLI', 'claude': 'Claude Code', 'pi': 'Pi'}
+AGENTS = {'devin': 'Devin', 'codex': 'Codex', 'agy': 'Antigravity CLI', 'claude': 'Claude Code', 'pi': 'Pi',
+          'cursor': 'Cursor'}
 READERS = (*AGENTS, 'ccswitch')
 HOME = Path.home()
 PROFILE = Path(os.environ.get('ORCA_USER_DATA_PATH') or HOME / 'Library/Application Support/orca')
@@ -31,6 +32,9 @@ def readable_model(s):
     s = re.sub(r'^(swe-2[-.]1|claude-opus-5-5)-(high|medium|low|max|xhigh)$', r'\1', s)
     if s in NAMES:
         return NAMES[s]
+    composer = re.fullmatch(r'composer-(\d+(?:\.\d+)?)(-fast)?', s)
+    if composer:
+        return 'Composer ' + composer[1] + (' Fast' if composer[2] else '')
     if s == 'swe-2.1':
         return 'SWE-2.1'
     if re.fullmatch('gpt-6[-.][0-9]+-[a-z]+', s):
@@ -172,6 +176,9 @@ def native_calls(selected, dbs, begin, at, cached):
             if agent == 'devin':
                 import reader_devin
                 yield from reader_devin.read(*args, dbs, True)
+            elif agent == 'cursor':
+                import reader_cursor
+                yield from reader_cursor.read(HOME.resolve(), cached)
             elif agent == 'agy':
                 import reader_agy
                 yield from reader_agy.read(*args)
@@ -229,6 +236,8 @@ def scan(days=30, *, native=None, force=False):
             slot = (source_ids[src], row.model, '', '日汇总', 'CC Switch', '', *daily)
         else:
             model = readable_model(safe(row.model))
+            if row.agent == 'cursor' and model in ('premium', 'auto'):
+                model = 'Cursor ' + model.title()
             if supplement and row.agent == 'claude' and any(metrics[:4]):
                 covered.add((row.ts - (row.ts + 28800) % 86400, model))
             slot = (source_ids[src], model, safe(row.effort), row.status, '本地会话')
@@ -256,7 +265,7 @@ def scan(days=30, *, native=None, force=False):
     with index(os.environ.get('ATLAS_INDEX_DIR'), begin, at, warn, force) as cached:
         midnight = at - (at + 28800) % 86400
         bot_links, bot_version = {}, ''
-        if any(agent in AGENTS for agent in native):
+        if any(agent in AGENTS and agent != 'cursor' for agent in native):
             bots, bot_links, bot_version = orca_bots.load(PROFILE, native, cached.session_digest, midnight, warn)
             if bots:
                 scan_state['bots'] = bots

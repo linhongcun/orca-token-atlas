@@ -26,8 +26,14 @@ export function dailyCount(d) {
   return d.length===8 ? d[6] : 0;
 }
 
+// Cursor desktop records user submissions. Zero counters in these rows are
+// placeholders for missing telemetry, never a measured zero or a free call.
+export function requestOnly(d) {
+  return d[3]==='仅请求';
+}
+
 // Shared by the collector bridge and the editor, including imported snapshots.
-export function validDimensions({dims,sources,agents,bots,schema}) {
+export function validDimensions({dims,sources,agents,bots,schema,native}) {
   const ids=new Set();
   const label=s=>typeof s==='string' && s.length<=512;
   if(bots!==undefined) {
@@ -42,6 +48,9 @@ export function validDimensions({dims,sources,agents,bots,schema}) {
   }
   return Array.isArray(dims) && dims.length<=50000 && dims.every(d=>{
     if(!Array.isArray(d)||!Number.isInteger(d[0])||d[0]<0||d[0]>=sources.length)return false;
+    if(requestOnly(d)||Array.isArray(native)&&(sources[d[0]]==='Cursor'||agents?.[d[0]]==='Cursor'))
+      return requestOnly(d) && schema===2 && d.length===5 && sources[d[0]]==='Cursor' && agents?.[d[0]]==='Cursor' &&
+      label(d[1]) && d[1].trim()!=='' && d[2]==='' && d[4]==='本地会话';
     if(d.length===8)return schema===2 && sources[d[0]]==='Claude Code' && agents?.[d[0]]==='Claude Code' &&
       label(d[1]) && d[1].trim()!=='' && d[2]==='' && d[3]==='日汇总' && d[4]==='CC Switch' && d[5]==='' &&
       Number.isInteger(d[6]) && d[6]>0 && d[6]<=0xffffffff &&
@@ -56,6 +65,8 @@ export function validDimensions({dims,sources,agents,bots,schema}) {
 export function validRow(h,c,i) {
   const t=c[0][i], d=h.dims[c[1][i]];
   if(t<h.begin || t>h.at || !d)return false;
+  if(requestOnly(d))return !c[2][i] && !c[3][i] && !c[4][i] && !c[5][i] &&
+    !c[6][i] && !c[7][i] && c[9][i]===0xffffffff;
   return !dailyCount(d) || ((t+28800)%86400===0 && t+86400<=h.at &&
     !c[6][i] && !c[7][i] && !c[8][i] && c[9][i]===0xffffffff);
 }
@@ -105,6 +116,7 @@ export function restoreHistory(previous,prefix) {
         const v=map[col[i]];
         if(!Number.isSafeInteger(v)||v<0||v>=(k===1?header.dims.length:rows+1)||
            (k===8&&col[i]&&!v))throw Error('patch index');
+        if(k===1 && requestOnly(a.dims[col[i]])!==requestOnly(header.dims[v]))throw Error('patch type');
         next[j]=v;
       }
     }else next.set(col.subarray(skip),header.n);

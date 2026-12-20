@@ -3,6 +3,7 @@ import { providerName, providerMark } from './providers.js'
 
 test('Developer is derived from the model family, even through a client prefix',()=>{
   for(const [brand, models] of Object.entries({
+    'Cursor':['Composer 2','composer-2.5','Composer 2.5 Fast'],
     'OpenAI':['GPT-6.3 Astra','Codex Auto Review','o3-mini','gpt-5.3-codex-spark','proxy/openai/gpt-4o'],
     'Cognition':['SWE-2.1','SWE-2 Flash','swe-2-max-lightning','swe-2-high-lightning'],
     'Google':['Gemini 4 Neon','Gemini 4 Hydrogen Tiered High','google/gemma-3'],

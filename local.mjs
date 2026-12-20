@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {promisify} from 'node:util';
 import * as zlib from 'node:zlib';
-import {nativeReaders} from './sources.mjs';
+import {nativeKey,nativeReaders,selectedReaders} from './sources.mjs';
 import {unpack} from './usage.mjs';
 
 const run=promisify(execFile);
@@ -42,6 +42,12 @@ export function localFiles(root=dir){
         if((await stat(file)).size>64*1024*1024)throw Error('size');
         const bytes=await readFile(file),data=unpack(bytes);
         if(!data.header.n)throw Error('empty');
+        // Never expose records copied under another set of reader grants.
+        const {native,agents,dims}=data.header;
+        const readers=selectedReaders(native);
+        if(!Array.isArray(native) || nativeKey(readers)!==scope || readers.length!==native.length ||
+          (!readers.includes('cursor') && agents.includes('Cursor')) ||
+          (!readers.includes('ccswitch') && dims.some(d=>d[3]==='日汇总')))throw Error('scope');
         return {data,bytes};
       }catch(e){if(e.code==='ENOENT')return null;throw e}
     },

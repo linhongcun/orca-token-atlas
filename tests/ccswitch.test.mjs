@@ -28,7 +28,7 @@ test('CC Switch grants are independent and old selections keep their cache keys'
   assert.deepEqual(nativeReaders('native-31'),previous)
   assert.deepEqual(nativeReaders('native-32'),['ccswitch'])
   assert.equal(nativeKey([...previous,'ccswitch']),'native-63')
-  assert.equal(nativeReaders('native-64'),null)
+  assert.deepEqual(nativeReaders('native-63'),[...previous,'ccswitch'])
 })
 
 test('Daily rows weight request counts and daily totals without synthetic hourly or speed data',()=>{

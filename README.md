@@ -15,7 +15,7 @@
   <a href="docs/screenshots/overview-light.png">浅色看板</a> · <a href="docs/screenshots/overview-dark.png">深色看板</a> · 所有截图均使用模拟数据
 </p>
 
-Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude Code 和 Pi** 本地会话，包括 Orca 托管的 Devin 账号。无需切换账号或改动现有的自动切换策略。
+Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude Code 和 Pi** 本地会话，包括 Orca 托管的 Devin 账号。还可以按模型查看 [Cursor 用户请求](#查看-cursor-请求)。无需切换账号或改动现有的自动切换策略。
 
 - **状态栏**显示今天的 Token 总量和预估费用。悬停查看输出速度，点击打开侧栏查看用量高峰和模型排行。
 - **完整看板**默认显示今天，每 5 分钟刷新。点选图表中的某个时段，可查看对应请求，按 Bot、来源和模型筛选后导出 CSV。
@@ -49,7 +49,7 @@ Token Atlas 直接读取你授权的 **Devin、Codex、Antigravity CLI、Claude 
 <summary>查看首次授权界面 · 示例中只选择 Devin 和 Codex</summary>
 
 <p align="center">
-  <img src="docs/screenshots/first-run.png" width="440" alt="本地直读授权，五种工具和日汇总补录可以单独勾选，本例勾选了 Devin 和 Codex">
+  <img src="docs/screenshots/first-run.png" width="440" alt="本地直读授权，工具和日汇总补录可以单独勾选，本例勾选了 Devin 和 Codex">
 </p>
 
 </details>
@@ -71,11 +71,11 @@ orca plugin install linhongcun/orca-token-atlas --json
 
 </details>
 
-### 升级到 v2.6
+### 升级到 v2.7
 
 已安装的用户请在 **设置 → 插件** 中检查更新。通过 GitHub 安装的用户也可运行 `orca plugin update linhongcun.token-atlas --json`。从原安装来源更新会沿用已授权的工具、刷新频率、外观和自定义价格。
 
-v2.6 新增可选的 [Claude Code 历史补录](#补录-claude-code-历史)。原有工具的授权保持不变。升级不会自动读取 CC Switch。
+v2.7 新增可选的 [Cursor 请求统计](#查看-cursor-请求)。原有工具与 [Claude Code 历史补录](#补录-claude-code-历史) 的选择保持不变。升级后需要在本地来源中勾选 Cursor 才会读取。
 
 v2.5 在看板和侧栏加入模型厂商图标。图标取自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，随插件离线提供。厂商按模型名识别，与调用工具、账号和实际计费渠道分开显示。例如，在 Devin 里使用 Claude 时，模型厂商显示 Anthropic，来源仍为 Devin。无法确认的型号保留原名。无需重新授权或额外采集。
 
@@ -130,6 +130,7 @@ v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Ma
 | Antigravity CLI | CLI、ACP 和 Orca 会话的日志与对应数据库 | 从日志提取 Token，按步骤匹配实际模型和计时 |
 | Claude Code | 本地项目和 Orca 管理的配置目录 | 合并同一条回复的重复内容块，区分不同请求 ID |
 | Pi | `~/.pi/agent/sessions` 的会话文件 | 统计回复和带有用量的摘要，跳过可识别的分叉前记录 |
+| Cursor（可选） | 桌面端的 `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | 只统计带请求 ID 的本地用户请求，支持按所选模型、日期查看 |
 | CC Switch 历史补录（可选） | 本机 CC Switch 的 Claude Code 会话日汇总 | 补录昨天及以前缺少明细的日期和模型，只读会话统计 |
 
 只统计本机可以读取的记录。自定义数据目录、云端专有记录和未支持的客户端可能缺失。缺少计时时显示「—」，缺少可靠模型名时保留「未知模型」。读取 Codex 的 `.jsonl.zst` 使用 Orca 的 Node 运行时，若缺少 Zstandard 支持会提示压缩记录未计入。
@@ -137,9 +138,26 @@ v2.3 统一使用本地直读，移除了「数据来源」下拉框和三种 Ma
 - 部分旧版 Codex 子会话会复制父会话的历史用量并改写时间。看板会核对分叉关系和父会话中已计入的请求。子会话开头至少有两组不同的累计用量和单次用量分别吻合时，才排除匹配的无名副本。独立调用和未匹配记录会保留。
 - Codex 的压缩记录有时先于模型信息写入。看板可用同一轮次中唯一明确的型号补全。Claude Code 生成的零用量认证失败占位记录仍保留在失败请求中，标明未调用模型。
 
+### 查看 Cursor 请求
+
+1. 打开「管理本地来源」，勾选 **Cursor** 并保存。查早期记录时选择「近一年」。
+2. 点击「查看 Cursor」或在「全部来源」选择 Cursor。看板会切到请求数，展示模型分布、时间趋势、活跃天数和去重会话数。单击某个月份可以查看请求明细。
+3. 在「请求明细」按状态「仅请求」筛选。导出的 CSV 保留时间、模型和本次快照内的匿名会话编号，缺少的计量字段留空。
+
+本机按请求 ID 去重，模型取自用户发起该次请求时的记录。一次用户请求可能触发多次模型调用。Cursor Premium 或 Auto 只代表选项，无法确认实际执行模型。工具回复、会话默认模型和上下文窗口大小都不能推算消耗。插件不读取登录凭据，也不连接 Cursor 账号。
+
+Cursor 记录计入请求数和会话数。Token、价格、成功状态和计时缺失时以 **—** 或「仅请求」表示，不按零值计算，也不套用单价。混合来源的 Token 合计带 **+** 时，表示只汇总了有用量的部分。单次 Token 的分母不含 Cursor 用户请求。
+
+<details>
+<summary>查看 Cursor 请求趋势（模拟数据）</summary>
+
+![Cursor 请求趋势、会话数、活跃天数和单日峰值](docs/screenshots/cursor-light.png)
+
+</details>
+
 ### 补录 Claude Code 历史
 
-Claude Code 的旧会话可能已被[自动清理](https://code.claude.com/docs/en/settings-reference#cleanupperioddays)。如果本机 CC Switch 还保留日汇总，可以补回按天、按模型的请求数和 Token。正常使用五种工具无需安装 CC Switch。
+Claude Code 的旧会话可能已被[自动清理](https://code.claude.com/docs/en/settings-reference#cleanupperioddays)。如果本机 CC Switch 还保留日汇总，可以补回按天、按模型的请求数和 Token。其他来源无需安装 CC Switch。
 
 1. 在侧栏展开「本地来源」，或点看板右上角的更新时间 →「管理本地来源」。
 2. 保留已有选择，另勾选「CC Switch 历史补录」并确认。只勾选这一项也可以单独查看归档。
@@ -182,7 +200,7 @@ Claude Code 的旧会话可能已被[自动清理](https://code.claude.com/docs/
 ### 刷新规则
 
 - 默认按北京时间显示今天，每 5 分钟自动更新。可改为仅手动、10、15、30 或 60 分钟。
-- 每个来源组合初始读取近 30 天，成功查询近一年后会保留 365 天的快照。普通刷新只重读今天，复用此前的历史记录。
+- 默认首次读取近 30 天。如果仅选了 Cursor 或 CC Switch 历史来源，可直接载入近一年。成功查询近一年后会保留 365 天的快照。普通刷新只重读今天，复用此前的历史记录。
 - 在自动模式下，启动、跨天或检测到托管来源、Bot 名单或历史归属变化时会核对整个缓存时段。更改授权的工具后会重新采集。查看历史日期时刷新会核对已加载日期。按住 **Shift** 点击刷新或执行「重新核对用量」可绕过原生索引重读所选来源，耗时较长。
 - 原生索引按文件签名或 Devin 会话的行数、末行及活动时间复用。遇到部分文件读取失败时保留上次完整快照。若上游改写旧内容后未刷新，可按住 **Shift** 点击刷新。
 

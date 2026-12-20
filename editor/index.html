@@ -709,6 +709,19 @@ dialog:has(.speedReport){width:min(565px,94%)}
  .legend .brandLogo{--brand-size:13px;margin-right:4px}
  .rank .who .brandLogo{--brand-size:14px;margin-right:4px}
 }
+
+.requestKpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.requestKpis .kpi{padding-inline:clamp(16px,2.6vw,40px)}
+.requestKpis .kpi:nth-of-type(4):before{display:block}
+.requestKpis [data-symbol=calendar]{--symbol:var(--hero-cache)}
+.requestKpis [data-symbol=bars]{--symbol:var(--hero-price)}
+.notice.cursorNote span{flex:1 1 65%}
+.notice+.notice{margin-top:-9px}
+@media(max-width:740px){
+ .requestKpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .requestKpis .kpi:nth-of-type(3):before{display:none}
+ .requestKpis .kpi{padding-inline:13px}
+}
 </style>
 </head>
 <body>

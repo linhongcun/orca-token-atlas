@@ -154,7 +154,8 @@ export function service(orca,files,clock=now){
     if(stopped)return;
     // A history-only grant may have no rows in the past month. Keep an
     // already requested year when enabling backfill on an existing view.
-    const backfillYear=selected.includes('ccswitch')&&(selected.length===1||historyDays()===365);
+    const archive=id=>id==='ccswitch'||id==='cursor';
+    const backfillYear=selected.some(archive)&&(selected.every(archive)||historyDays()===365);
     epoch++;initializing=true;error='';
     job?.abort();job=null;accept(null,null);announce();
     if(needsAccess()){

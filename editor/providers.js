@@ -3,6 +3,7 @@ import {artwork} from './providerIcons.js'
 // These identify the model developer. The calling agent or reseller can differ.
 // Only match a family at the start of a model ID, never the source or account.
 const families = [
+  ['Cursor', /^composer[- ]?\d+(?=$|[- .])/i],
   ['OpenAI', /^(?:gpt(?:[- ]?\d|[- ]oss)|chatgpt(?:[- ]|$)|codex(?=$|[- .])|o[134](?=$|[- .]))/i],
   ['Anthropic', /^claude(?=$|[- .\d])/i],
   ['Google', /^(?:gemini|gemma)(?=$|[- .\d])/i],

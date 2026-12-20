@@ -40,6 +40,7 @@ export function quoteRows(header,columns,rates,mode='list'){
   const values=new Float64Array(header.n),origins=new Uint8Array(header.n);
   mode=sweModeOrDefault(mode);
   const prices=header.dims.map(([src,name,effort,status,route])=>({
+    only:status==='仅请求',
     daily:status==='日汇总',
     peak:name==='deepseek-flash'||name==='deepseek-v4-flash',
     list:status==='日汇总'||(header.native&&route==='本地会话')?standardRates.get(name):undefined,
@@ -49,6 +50,7 @@ export function quoteRows(header,columns,rates,mode='list'){
       !/ultrafast|lightning|cyber/i.test(effort)
   }));
   for(let i=0;i<header.n;i++){
+    if(prices[dim[i]].only){values[i]=NO_PRICE;continue}
     if(raw[i]!==UNQUOTED){values[i]=raw[i]*100;continue}
     values[i]=NO_PRICE;
     const {custom,local,list:card,peak,daily}=prices[dim[i]];

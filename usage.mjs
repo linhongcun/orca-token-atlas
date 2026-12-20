@@ -1,6 +1,6 @@
 import {gzip, gzipSync, gunzipSync} from 'node:zlib';
 import {promisify} from 'node:util';
-import {botLabels,dailyCount,validDimensions,validRow} from './editor/bridge.js';
+import {botLabels,dailyCount,requestOnly,validDimensions,validRow} from './editor/bridge.js';
 import {PRICE_UNIT,isSweQuote,NO_PRICE,SWE_MODES,quoteRows,sweListCost} from './editor/pricing.js';
 import {speedStats,addSpeed,speedText,speedHint} from './editor/speed.js';
 
@@ -54,7 +54,7 @@ export function ratesFrom(value){
   return new Map(Array.isArray(value)?value.filter(e=>Array.isArray(e)&&typeof e[0]==='string'&&e[0].length<=512&&validRate(e[1])):[]);
 }
 function group(name){
-  return {name,n:0,daily:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0,speed:speedStats()};
+  return {name,n:0,daily:0,only:0,tokens:0,usd:0,priced:0,manual:0,standard:0,swe:0,sweList:0,sweUsd:0,cache:0,input:0,speed:speedStats()};
 }
 function add(g,input,output,cache,price,origin,list,first,duration,status,daily){
   const count=daily||1;
@@ -75,8 +75,9 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
   const len=range==='365d'?365:range==='30d'?30:range==='7d'?7:1;
   const start=midnight(ts)-(range==='yesterday'?1:len-1)*DAY,stop=start+len*DAY;
   const total=group('全部'),byModel=new Map(),bySource=new Map(),byBot=new Map(),hours=Array(24).fill(0),days=Array(len).fill(0);
+  const onlyHours=Array(24).fill(0),onlyDays=Array(len).fill(0);
   if(data){
-    const {header:h,columns:[T,D,I,O,C,W,F,L]}=data;
+    const {header:h,columns:[T,D,I,O,C,W,F,L,S]}=data;
     for(const [id,name] of botLabels(h.bots))byBot.set(id,{id,...group(name)});
     // Resolve the directory once per dimension, never once per request. Unlinked
     // requests can come from non-Bot sessions or from missing session metadata.
@@ -87,6 +88,15 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
       if(T[i]<start)break;
       if(T[i]>=stop)continue;
       const d=D[i],[src,model,,status]=h.dims[d],input=I[i]+C[i]+W[i],tokens=input+O[i];
+      if(requestOnly(h.dims[d])){
+        for(const g of [total,named(byModel,model),named(bySource,h.sources[src]),botGroups[d]]){
+          g.n++;g.only++;
+          if(S[i])(g.onlySessions??=new Set()).add(S[i]);
+        }
+        onlyHours[Math.floor((T[i]-start)/3600)%24]++;
+        onlyDays[Math.floor((T[i]-start)/DAY)]++;
+        continue;
+      }
       const origin=origins[i],usd=values[i],list=origin>=2?sweListCost(I[i],O[i],C[i]):0;
       const daily=dailyCount(h.dims[d]);
       add(total,input,O[i],C[i],usd,origin,list,F[i],L[i],status,daily);
@@ -100,11 +110,12 @@ export function aggregate(data,rates,range='today',ts=now(),sweMode='list',quote
   }
   const models=ranked(byModel),sources=ranked(bySource),bots=ranked(byBot);
   for(const g of [total,...models,...sources,...bots]){
+    if(g.only)g.onlySessions=g.onlySessions?.size||0;
     g.usd/=PRICE_UNIT;g.sweList/=PRICE_UNIT;g.sweUsd/=PRICE_UNIT;
     g.speedText=speedText(g.speed);g.speedHint=speedHint(g.speed);
   }
   const {begin=0,at=0,warnings=[]}=data?.header??{};
-  return {total,models,sources,bots,hours,days,begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
+  return {total,models,sources,bots,hours,days,...(total.only?{onlyHours,onlyDays}:{}),begin,at,warnings,sweMode,uncovered:start>at||stop<=begin};
 }
 function compact(n){
   const scale=n>=1e9?1e9:n>=1e6?1e6:n>=1e3?1e3:1;
@@ -113,15 +124,18 @@ function compact(n){
 export function statusItem(summary,mode){
   const {at,busy,error,total:g,uncovered,interval}=summary;
   if(summary.access&&!summary.access.selected.length)return {id:'today',text:'选择用量来源',visible:mode!=='off',tone:'neutral',tooltip:'在 Token Atlas 侧栏选择允许读取的工具'};
-  const token=compact(g.tokens)+' Token';
-  const fee=!g.priced&&g.n?'未计价':(g.usd>0&&g.usd<0.01?'<$0.01':'$'+g.usd.toFixed(2))+(g.n>g.priced?'+':'');
-  let text=mode==='tokens'?token:mode==='cost'?fee:compact(g.tokens)+' · '+fee;
+  const only=g.only>0&&g.only===g.n;
+  const volume=only?'—':compact(g.tokens)+(g.only?'+':'');
+  const token=volume+' Token';
+  const fee=only?'—':!g.priced&&g.n?'未计价':(g.usd>0&&g.usd<0.01?'<$0.01':'$'+g.usd.toFixed(2))+(g.n>g.priced?'+':'');
+  let text=only?compact(g.n)+' 次请求':mode==='tokens'?token:mode==='cost'?fee:volume+' · '+fee;
   if(!at||uncovered)text=busy?'用量更新中':error?'用量读取失败':'今日待更新';
   else if(error||summary.warnings.length)text='! '+text;
   const tooltip=['Token Atlas · 今天（北京时间）',uncovered?'暂无今日快照':token+' · '+g.n.toLocaleString('en-US')+' 次请求 · 预估 '+fee,
-      at&&!uncovered&&g.n?'输出速度 '+(g.speedText&&g.speedText!=='—'?g.speedText+' Token/s':'—')+' · '+g.speedHint:'',
+      g.only?'含 '+g.only.toLocaleString('en-US')+' 条 Cursor 请求，缺少 Token、费用和计时。':'',
+      at&&!uncovered&&g.n&&!only?'输出速度 '+(g.speedText&&g.speedText!=='—'?g.speedText+' Token/s':'—')+' · '+g.speedHint:'',
       g.swe?'SWE-2.1 · '+SWE_MODES[summary.sweMode]+' · Pro / Max / Teams 本地可免额外费用':'',
-      g.n>g.priced?(g.n-g.priced)+' 次未计价':'',at?'快照 '+clock(at):'',busy?'正在更新…':interval?'每 '+interval+' 分钟刷新':'手动刷新',
+      !only&&g.n>g.priced?(g.n-g.priced)+' 次未计价':'',at?'快照 '+clock(at):'',busy?'正在更新…':interval?'每 '+interval+' 分钟刷新':'手动刷新',
       error,...summary.warnings,'点击查看侧栏'].filter(Boolean).join('\n');
   return {id:'today',text,visible:mode!=='off',tone:error||summary.warnings.length?'warning':'neutral',tooltip};
 }
