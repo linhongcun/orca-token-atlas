@@ -32,6 +32,23 @@ test('All price cards have identifiable brands, unique aliases and exact nonnega
   }
 })
 
+test('Claude 5.6 standard rates cover API IDs, display names and daily rollups',()=>{
+  for(const [family,rates] of [['Opus',[4,20,.2,5]],['Sonnet',[2,10,.1,2.5]]]){
+    const name='Claude '+family+' 5.6', id='claude-'+family.toLowerCase()+'-5-6'
+    assert.equal(lookupCard(id),lookupCard(name))
+    assert.equal(lookupCard(id.replace('5-6','5.6')),lookupCard(name))
+    assert.equal(providerName(name),'Anthropic')
+    for(const [j,field] of ['i','o','c','w'].entries()){
+      assert.deepEqual(quote(id,{[field]:1e6}),[rates[j]*1e8,8],id+' '+field)
+    }
+    assert.deepEqual(quote(name,{status:'日汇总',i:1000,o:200,c:3000,w:400}),
+      [family==='Opus'?1060000:530000,8])
+    assert.deepEqual(quote(id,{i:100,raw:0}),[0,0])
+    assert.deepEqual(quote(name,{i:100,manual:[1e6,0,0,0]}),[10000,1])
+    assert.deepEqual(quote(id+'-fast',{i:100}),[NO_PRICE,0])
+  }
+})
+
 test('Long context tiers use the complete request, with exact inclusive boundaries',()=>{
   for(const [name,limit,baseI,baseO,longI,longO] of [
     ['Claude Haiku 5.5',100000,10,50,50,250],

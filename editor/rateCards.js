@@ -1,4 +1,4 @@
-// Public USD list prices per million tokens, verified 2026-12-20. See README for
+// Public USD list prices per million tokens, updated 2026-12-22. See README for
 // the sources. Each tier is [new input, output, cache read, short cache write].
 // A null rate means "not published", never free. Keep manual and snapshot keys
 // verbatim. Only exact aliases are safe for models with independently priced variants.
@@ -68,10 +68,10 @@ for(const family of ['Fable','Mythos']){
   claude(family,'5.1',[10,50,.25,12.5]);
   claude(family,'5',[10,50,1,12.5]);
 }
-claude('Opus','5.5',[4,20,.2,5]);
+for(const v of ['5.6','5.5'])claude('Opus',v,[4,20,.2,5]);
 for(const v of ['5','4.8','4.7','4.6','4.5'])claude('Opus',v,[5,25,.5,6.25]);
 for(const v of ['4.1','4'])claude('Opus',v,[15,75,1.5,18.75]);
-claude('Sonnet','5.5',[2,10,.1,2.5]);
+for(const v of ['5.6','5.5'])claude('Sonnet',v,[2,10,.1,2.5]);
 claude('Sonnet','5',[2,10,.2,2.5]);
 for(const v of ['4.6','4.5','4'])claude('Sonnet',v,[3,15,.3,3.75]);
 claude('Haiku','5.5',[.1,.5,.01,.125],[tier(100001,[.5,2.5,.05,.625])]);

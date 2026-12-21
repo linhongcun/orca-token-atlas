@@ -3,7 +3,7 @@
   "id": "token-atlas",
   "name": "Token Atlas",
   "icon": "icon.png",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "按 Orca Bot、模型和来源对比 Token 用量、输出速度（Token/s）和预估费用，从近一年趋势追溯到单次请求。在 macOS 上用系统 Python 3 直读 Devin（含托管账号）、Codex、Antigravity CLI、Claude Code 和 Pi 的本地记录。可按所选模型查看 Cursor 请求，或用 CC Switch 补录 Claude Code 日汇总。",
   "author": { "name": "linhongcun", "url": "https://github.com/linhongcun" },
   "repository": "https://github.com/linhongcun/orca-token-atlas",
